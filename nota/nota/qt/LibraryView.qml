@@ -104,7 +104,7 @@ Item {
                     width: nav.width; height: 40
                     color: sel ? Qt.alpha(lib.accent, 0.22) : nm.containsMouse ? "#12ffffff" : "transparent"
                     Rectangle { width: 3; height: parent.height; color: lib.accent; visible: nrow.sel }
-                    Text { x: 18; anchors.verticalCenter: parent.verticalCenter; text: nrow.modelData[0]
+                    Text { textFormat: Text.PlainText; x: 18; anchors.verticalCenter: parent.verticalCenter; text: nrow.modelData[0]
                         color: nrow.sel ? "#ffffff" : "#c8c8d8"; font.family: lib.fontName; font.pixelSize: 15; font.bold: true }
                     MouseArea { id: nm; anchors.fill: parent; hoverEnabled: true
                         onClicked: { var go = lib.focusContent; search.text = ""; var k = nrow.modelData[1]; if (k === "home") browser.goHome(); else if (k === "library") browser.openLibrary(); else if (k === "history") browser.openHistory(); else browser.selectArtist(0); go() } }
@@ -126,7 +126,7 @@ Item {
             model: browser.listsModel
             header: Item {        // новый плейлист
                 width: ListView.view.width; height: 38
-                Text { x: 18; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Плейлисты"); color: "#7a7a90"; font.family: lib.fontName; font.pixelSize: 13; font.weight: Font.DemiBold }
+                Text { textFormat: Text.PlainText; x: 18; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Плейлисты"); color: "#7a7a90"; font.family: lib.fontName; font.pixelSize: 13; font.weight: Font.DemiBold }
                 Rectangle {
                     objectName: "newListBtn"
                     anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
@@ -174,9 +174,9 @@ Item {
                 visible: accRow.acc.state === "in"
                 x: 8; anchors.verticalCenter: parent.verticalCenter
                 width: 28; height: 28; radius: 14 * player.round; color: lib.accent
-                Text { anchors.centerIn: parent; text: accRow.acc.name.charAt(0).toUpperCase(); color: "#0c0c12"; font.family: lib.fontName; font.pixelSize: 14; font.bold: true }
+                Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: accRow.acc.name.charAt(0).toUpperCase(); color: "#0c0c12"; font.family: lib.fontName; font.pixelSize: 14; font.bold: true }
             }
-            Text {
+            Text { textFormat: Text.PlainText;
                 x: ava.visible ? 46 : 14; width: parent.width - x - 10
                 anchors.verticalCenter: parent.verticalCenter
                 elide: Text.ElideRight
@@ -185,7 +185,7 @@ Item {
             }
             MouseArea { id: am2; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: accBox.open() }
         }
-        Text {       // низ колонки
+        Text { textFormat: Text.PlainText;       // низ колонки
             id: reportBtn
             anchors.bottom: parent.bottom
             x: 18
@@ -194,7 +194,7 @@ Item {
             text: ""
         }
 
-        Text {       // внешний вид
+        Text { textFormat: Text.PlainText;       // внешний вид
             x: 18
             anchors.bottom: parent.bottom
             height: 38
@@ -229,7 +229,7 @@ Item {
                 readonly property bool sel: index === browser.artistRow && index > 0 && browser.view === "grid"
                 color: sel ? Qt.alpha(lib.accent, 0.22) : am.containsMouse ? "#12ffffff" : "transparent"
                 Rectangle { width: 3; height: parent.height; color: lib.accent; visible: arow.sel }
-                Text {
+                Text { textFormat: Text.PlainText;
                     x: 18
                     width: parent.width - 70
                     anchors.verticalCenter: parent.verticalCenter
@@ -240,7 +240,7 @@ Item {
                     font.bold: arow.index === 0
                     elide: Text.ElideRight
                 }
-                Text {
+                Text { textFormat: Text.PlainText;
                     anchors.right: parent.right
                     anchors.rightMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
@@ -281,7 +281,7 @@ Item {
         function calmWidth(small) { return Math.floor(calmCol / (small + (1 - small) * calmBig)) }
         height: album ? mix(112, 236) : 96
 
-        Text {
+        Text { textFormat: Text.PlainText;
             id: backBtn
             visible: browser.canBack
             x: 24
@@ -314,7 +314,7 @@ Item {
             anchors.rightMargin: 16
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
-            Text {
+            Text { textFormat: Text.PlainText;
                 transformOrigin: Item.TopLeft
                 scale: head.mix(0.7, 1)
                 width: head.calmWidth(0.7); height: implicitHeight * scale
@@ -325,7 +325,7 @@ Item {
                 font.weight: Font.Bold
                 elide: Text.ElideRight
             }
-            Text {
+            Text { textFormat: Text.PlainText;
                 transformOrigin: Item.TopLeft
                 scale: head.mix(14 / 16, 1)
                 width: head.calmWidth(14 / 16); height: implicitHeight * scale
@@ -335,7 +335,7 @@ Item {
                 font.pixelSize: 16
                 elide: Text.ElideRight
             }
-            Text {   // жанр и качество
+            Text { textFormat: Text.PlainText;   // жанр и качество
                 transformOrigin: Item.TopLeft
                 scale: head.mix(13 / 14, 1)
                 width: head.calmWidth(13 / 14); height: implicitHeight * scale
@@ -402,7 +402,7 @@ Item {
                     radius: 19 * player.round
                     color: modelData[1] === "play" ? (hb.containsMouse ? Qt.lighter(lib.accent, 1.15) : lib.accent)
                                                    : (hb.containsMouse ? "#2c2c40" : "#20202e")
-                    Text {
+                    Text { textFormat: Text.PlainText;
                         id: bt
                         anchors.centerIn: parent
                         visible: !parent.icon
@@ -592,7 +592,7 @@ Item {
                 transform: Scale { xScale: tile.zoom; yScale: tile.zoom }
                 scale: ta.containsMouse ? 1.03 : 1
                 Behavior on scale { NumberAnimation { duration: 140 } }
-                Text {
+                Text { textFormat: Text.PlainText;
                     anchors.centerIn: parent
                     visible: img.status !== Image.Ready
                     text: tile.kind === "collection" ? "▦" : "♪"
@@ -623,14 +623,14 @@ Item {
                     anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 8
                     width: 28; height: 28; radius: 14 * player.round
                     color: lib.accent
-                    Text { anchors.centerIn: parent; text: "♪"; color: "#0c0c12"; font.pixelSize: 15; font.bold: true }
+                    Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "♪"; color: "#0c0c12"; font.pixelSize: 15; font.bold: true }
                 }
                 Rectangle {   // подпись «стопка» / «коллекция»
                     visible: tile.kind !== "album"
                     anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
                     width: kt.implicitWidth + 14; height: 22; radius: 11 * player.round
                     color: Qt.rgba(0, 0, 0, 0.65)
-                    Text { id: kt; anchors.centerIn: parent; text: tile.kind === "editions" ? qsTr("❐ издания") : qsTr("▦ коллекция")
+                    Text { textFormat: Text.PlainText; id: kt; anchors.centerIn: parent; text: tile.kind === "editions" ? qsTr("❐ издания") : qsTr("▦ коллекция")
                         color: "#e8e8f0"; font.pixelSize: 11 }
                 }
                 Rectangle {   // ▶ при наведении — сразу играть
@@ -640,7 +640,7 @@ Item {
                     color: pb.containsMouse ? Qt.lighter(lib.accent, 1.2) : lib.accent
                     opacity: ta.containsMouse || pb.containsMouse ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: 150 } }
-                    Text { anchors.centerIn: parent; anchors.horizontalCenterOffset: 2; text: "▶"; color: "#0c0c12"; font.pixelSize: 18 }
+                    Text { textFormat: Text.PlainText; anchors.centerIn: parent; anchors.horizontalCenterOffset: 2; text: "▶"; color: "#0c0c12"; font.pixelSize: 18 }
                     z: 2
                     MouseArea { id: pb; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                         onClicked: browser.playTile(tile.index) }
@@ -659,7 +659,7 @@ Item {
                     }
                 }
             }
-            Text {
+            Text { textFormat: Text.PlainText;
                 x: 12; y: art.y + art.height + 8
                 transform: Translate { y: tile.grow }
                 width: tile.s
@@ -670,7 +670,7 @@ Item {
                 font.bold: true
                 elide: Text.ElideRight
             }
-            Text {
+            Text { textFormat: Text.PlainText;
                 x: 12; y: art.y + art.height + 28
                 transform: Translate { y: tile.grow }
                 width: tile.s
@@ -765,30 +765,30 @@ Item {
             signal clicked
             width: parent ? parent.width : 0; height: 44; radius: 10 * player.round
             color: pkm.containsMouse ? Qt.alpha(lib.accent, 0.35) : "#18ffffff"
-            Text { x: 16; anchors.verticalCenter: parent.verticalCenter; width: parent.width * 0.6; elide: Text.ElideRight; text: pick.label
+            Text { textFormat: Text.PlainText; x: 16; anchors.verticalCenter: parent.verticalCenter; width: parent.width * 0.6; elide: Text.ElideRight; text: pick.label
                 color: "#ececf4"; font.family: lib.fontName; font.pixelSize: 15; font.weight: Font.DemiBold }
-            Text { anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter; text: pick.note
+            Text { textFormat: Text.PlainText; anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter; text: pick.note
                 color: "#8a8aa0"; font.family: lib.fontName; font.pixelSize: 12 }
             MouseArea { id: pkm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: pick.clicked() }
         }
         contentItem: Column {
             spacing: 12
             readonly property string st: accBox.acc.state
-            Text { width: parent.width; elide: Text.ElideRight; color: "#ffffff"; font.family: lib.fontName; font.pixelSize: 20; font.bold: true
+            Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; color: "#ffffff"; font.family: lib.fontName; font.pixelSize: 20; font.bold: true
                 text: parent.st === "in" ? accBox.acc.name : parent.st === "choose" ? qsTr("Какой аккаунт?") : qsTr("Войти в YouTube Music") }
-            Text { width: parent.width; wrapMode: Text.Wrap; color: "#b4b4c6"; font.family: lib.fontName; font.pixelSize: 13
+            Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; color: "#b4b4c6"; font.family: lib.fontName; font.pixelSize: 13
                 visible: parent.st !== "choose"
                 text: parent.st === "in" ? (accBox.acc.handle ? accBox.acc.handle + "  ·  " : "") + qsTr("вход из ") + accBox.acc.browserName
                     : parent.st === "busy" ? qsTr("Читаю вход из ") + accBox.acc.browserName + "…"
                     : accBox.found.length ? qsTr("Выбери браузер, где ты уже вошёл в music.youtube.com. Нота возьмёт вход оттуда, пароль ей не нужен.") : qsTr("Не нашёл ни одного браузера с профилем.") }
-            Text { width: parent.width; wrapMode: Text.Wrap; visible: accBox.acc.error !== "" && parent.st === "out"; text: accBox.acc.error
+            Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; visible: accBox.acc.error !== "" && parent.st === "out"; text: accBox.acc.error
                 color: "#ff9d8a"; font.family: lib.fontName; font.pixelSize: 13 }
             Repeater { model: parent.st === "out" ? accBox.found : []
                 Pick { required property var modelData; label: modelData.name; onClicked: accBox.acc.login(modelData.id) } }
             Repeater { model: parent.st === "choose" ? accBox.acc.choices : []
                 Pick { required property var modelData; required property int index; label: modelData.name; note: modelData.handle; onClicked: accBox.acc.choose(index) } }
             Pick { visible: parent.st === "in"; label: qsTr("Выйти"); note: qsTr("в браузере вход останется"); onClicked: { accBox.acc.logout(); accBox.close() } }
-            Text { width: parent.width; wrapMode: Text.Wrap; color: "#7a7a90"; font.family: lib.fontName; font.pixelSize: 12; visible: parent.st === "out"
+            Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; color: "#7a7a90"; font.family: lib.fontName; font.pixelSize: 12; visible: parent.st === "out"
                 text: qsTr("Вход хранится только в памяти, на диск не пишется. Доступ неофициальный: YouTube его не одобряет и в теории может ограничить аккаунт.") }
         }
     }
@@ -833,7 +833,7 @@ Item {
             required property string section
             width: ListView.view.width
             height: section ? 46 : 0
-            Text {
+            Text { textFormat: Text.PlainText;
                 visible: parent.section !== ""
                 x: 14; anchors.bottom: parent.bottom; anchors.bottomMargin: 8
                 text: parent.section
@@ -897,7 +897,7 @@ Item {
             readonly property real calm: tracks.rowW - textX - 90      // место под надписи (см. calmW)
             readonly property bool focused: ListView.isCurrentItem && tracks.activeFocus
             color: playing ? Qt.alpha(lib.accent, 0.18) : focused ? "#1effffff" : rm.containsMouse ? "#12ffffff" : "transparent"
-            Text {
+            Text { textFormat: Text.PlainText;
                 x: 14; width: 44
                 anchors.verticalCenter: parent.verticalCenter
                 horizontalAlignment: Text.AlignRight
@@ -911,7 +911,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 sourceComponent: Rectangle {
                     radius: 6 * player.round; color: "#14ffffff"
-                    Text { anchors.centerIn: parent; visible: rpic.status !== Image.Ready; text: "♪"; color: "#50ffffff"; font.pixelSize: 14 }
+                    Text { textFormat: Text.PlainText; anchors.centerIn: parent; visible: rpic.status !== Image.Ready; text: "♪"; color: "#50ffffff"; font.pixelSize: 14 }
                     Image {
                         id: rpic
                         objectName: "rowPic"
@@ -925,7 +925,7 @@ Item {
                     }
                 }
             }
-            Text {
+            Text { textFormat: Text.PlainText;
                 x: trow.textX
                 width: trow.calm * (browser.view === "search" ? 0.55 : 0.7)
                 anchors.verticalCenter: parent.verticalCenter
@@ -948,7 +948,7 @@ Item {
                 font.italic: true
                 elide: Text.ElideRight
             }
-            Text {
+            Text { textFormat: Text.PlainText;
                 id: whoT
                 x: trow.textX + trow.calm * (browser.view === "search" ? 0.57 : 0.72)
                 transform: whoShift
@@ -961,7 +961,7 @@ Item {
                 font.pixelSize: 13
                 elide: Text.ElideRight
             }
-            Text {
+            Text { textFormat: Text.PlainText;
                 x: tracks.rowW - 16 - width
                 transform: durShift
                 anchors.verticalCenter: parent.verticalCenter
@@ -1018,7 +1018,7 @@ Item {
                             anchors.horizontalCenter: parent.horizontalCenter
                             y: trow.index === 0 ? 34 : -30
                             width: tip.implicitWidth + 20; height: 26; radius: 8 * player.round; color: "#e6101018"
-                            Text { id: tip; anchors.centerIn: parent; text: qb.modelData[1]; color: "#ececf4"; font.family: lib.fontName; font.pixelSize: 12 }
+                            Text { textFormat: Text.PlainText; id: tip; anchors.centerIn: parent; text: qb.modelData[1]; color: "#ececf4"; font.family: lib.fontName; font.pixelSize: 12 }
                         }
                     }
                 }
@@ -1026,7 +1026,7 @@ Item {
         }
     }
 
-    Text {
+    Text { textFormat: Text.PlainText;
         visible: tracks.visible && browser.tracksModel.count === 0
         anchors.centerIn: tracks; anchors.horizontalCenterOffset: -lib.inset / 2
         text: browser.view === "album" ? (browser.busy ? qsTr("загружаю…") : "") : browser.yt && browser.busy ? qsTr("ищу в YouTube Music…") : qsTr("ничего не нашлось")
@@ -1094,7 +1094,7 @@ Item {
         color: Qt.tint("#15151c", Qt.alpha(search.tone, 0.2))
         border.width: 1; border.color: Qt.alpha(Qt.lighter(search.tone, 1.2), 0.55)
         MouseArea { anchors.fill: parent; hoverEnabled: true }        // под списком ничего не нажимать
-        Text {
+        Text { textFormat: Text.PlainText;
             visible: asked.hint; x: 14; width: parent.width - 28; height: 44; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
             text: qsTr("Здесь будет, что ты искал"); color: "#9a9ab0"; font.family: lib.fontName; font.pixelSize: 13
         }
@@ -1131,7 +1131,7 @@ Item {
                 }
             }
         }
-        Text {
+        Text { textFormat: Text.PlainText;
             objectName: "askedClear"
             visible: !asked.hint
             x: 14; y: asked.full - 32; height: 24; verticalAlignment: Text.AlignVCenter
@@ -1150,7 +1150,7 @@ Item {
         color: main ? (pm.containsMouse ? Qt.lighter(lib.accent, 1.15) : lib.accent) : (pm.containsMouse ? "#30ffffff" : "#14ffffff")
         border.width: main ? 0 : 1
         border.color: "#38ffffff"
-        Text { id: pt; anchors.centerIn: parent; text: pill.label; color: pill.main ? "#0c0c12" : "#ececf4"
+        Text { textFormat: Text.PlainText; id: pt; anchors.centerIn: parent; text: pill.label; color: pill.main ? "#0c0c12" : "#ececf4"
             font.family: lib.fontName; font.pixelSize: 14; font.bold: true }
         MouseArea { id: pm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: pill.clicked() }
     }
@@ -1184,9 +1184,9 @@ Item {
             width: (card.album ? albBtns.x : card.leftW) - x - 20
             anchors.verticalCenter: parent.verticalCenter
             spacing: 3
-            Text { width: parent.width; text: (card.c.title || "") + (cm.containsMouse ? "  ›" : ""); color: "#ffffff"; elide: Text.ElideRight
+            Text { textFormat: Text.PlainText; width: parent.width; text: (card.c.title || "") + (cm.containsMouse ? "  ›" : ""); color: "#ffffff"; elide: Text.ElideRight
                 font.family: lib.fontName; font.pixelSize: 23; font.weight: Font.Bold }
-            Text { width: parent.width; text: card.c.sub || ""; color: "#c4c4d2"; elide: Text.ElideRight
+            Text { textFormat: Text.PlainText; width: parent.width; text: card.c.sub || ""; color: "#c4c4d2"; elide: Text.ElideRight
                 font.family: lib.fontName; font.pixelSize: 14 }
             Item { width: 1; height: 8; visible: !card.album }
             Row {
@@ -1222,9 +1222,9 @@ Item {
                     Column {
                         x: 70; width: parent.width - 80
                         anchors.verticalCenter: parent.verticalCenter
-                        Text { width: parent.width; text: song.modelData.title; color: "#ffffff"; elide: Text.ElideRight
+                        Text { textFormat: Text.PlainText; width: parent.width; text: song.modelData.title; color: "#ffffff"; elide: Text.ElideRight
                             font.family: lib.fontName; font.pixelSize: 15; font.weight: Font.DemiBold }
-                        Text { width: parent.width; text: song.modelData.sub; color: "#b4b4c6"; elide: Text.ElideRight
+                        Text { textFormat: Text.PlainText; width: parent.width; text: song.modelData.sub; color: "#b4b4c6"; elide: Text.ElideRight
                             font.family: lib.fontName; font.pixelSize: 13 }
                     }
                     MouseArea { id: sm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor

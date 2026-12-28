@@ -56,7 +56,7 @@ def browser_cmd(url: str) -> list[str]:
 
 
 def to_browser(url: str):
-    cmd = browser_cmd(url)
+    cmd = [] if url.startswith("-") else browser_cmd(url)      # не адрес, а ключ для браузера
     if cmd:
         os.execvp(cmd[0], cmd)
     print("нота: не нашла браузер для", url)

@@ -19,7 +19,7 @@ Popup {
     background: Rectangle { radius: 12 * player.round; color: "#161620"; border.color: "#30ffffff" }
     contentItem: Column {
         spacing: 16
-        Text { text: qsTr("Клавиши"); color: "#ffffff"; font.family: box.fontName; font.pixelSize: 20; font.bold: true }
+        Text { textFormat: Text.PlainText; text: qsTr("Клавиши"); color: "#ffffff"; font.family: box.fontName; font.pixelSize: 20; font.bold: true }
         Row {
             spacing: 36
             Repeater {
@@ -28,19 +28,19 @@ Popup {
                     id: part
                     required property var modelData
                     spacing: 7
-                    Text { text: part.modelData[0]; color: Qt.lighter(box.accent, 1.4); font.family: box.fontName; font.pixelSize: 15; font.bold: true; bottomPadding: 4 }
+                    Text { textFormat: Text.PlainText; text: part.modelData[0]; color: Qt.lighter(box.accent, 1.4); font.family: box.fontName; font.pixelSize: 15; font.bold: true; bottomPadding: 4 }
                     Repeater {
                         model: part.modelData[1]
                         Row {
                             required property var modelData
                             spacing: 12
-                            Text { width: 104; text: modelData[0]; color: "#ffffff"; font.family: box.fontName; font.pixelSize: 14; font.weight: Font.DemiBold }
-                            Text { width: 230; text: modelData[1]; color: "#b4b4c6"; font.family: box.fontName; font.pixelSize: 14 }
+                            Text { textFormat: Text.PlainText; width: 104; text: modelData[0]; color: "#ffffff"; font.family: box.fontName; font.pixelSize: 14; font.weight: Font.DemiBold }
+                            Text { textFormat: Text.PlainText; width: 230; text: modelData[1]; color: "#b4b4c6"; font.family: box.fontName; font.pixelSize: 14 }
                         }
                     }
                 }
             }
         }
-        Text { text: qsTr("Работают и в русской раскладке. На песне, альбоме и нижней панели есть меню по правой кнопке мыши."); color: "#7a7a90"; font.family: box.fontName; font.pixelSize: 12 }
+        Text { textFormat: Text.PlainText; text: qsTr("Работают и в русской раскладке. На песне, альбоме и нижней панели есть меню по правой кнопке мыши."); color: "#7a7a90"; font.family: box.fontName; font.pixelSize: 12 }
     }
 }

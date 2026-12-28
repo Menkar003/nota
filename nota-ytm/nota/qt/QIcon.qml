@@ -38,8 +38,8 @@ Item {
             }
         }
     }
-    Text { visible: ic.kind === "next"; x: 0; y: -4; text: "▸"; color: ic.color; font.pixelSize: 12 }
-    Text { visible: ic.kind === "note"; x: 10; y: 4; text: "♪"; color: ic.color; font.pixelSize: 13 }
+    Text { textFormat: Text.PlainText; visible: ic.kind === "next"; x: 0; y: -4; text: "▸"; color: ic.color; font.pixelSize: 12 }
+    Text { textFormat: Text.PlainText; visible: ic.kind === "note"; x: 10; y: 4; text: "♪"; color: ic.color; font.pixelSize: 13 }
     Rectangle { visible: ic.kind === "end"; x: 10; y: 12; width: 8; height: 2; radius: 1; color: ic.color }
     Rectangle { visible: ic.kind === "end"; x: 13; y: 9; width: 2; height: 8; radius: 1; color: ic.color }
 }

@@ -70,7 +70,7 @@ FocusScope {
     function seven(f) { var o = []; for (var i = 0; i < 7; i++) o.push(f(i / 6)); return o }
 
     // ---------- детали ----------
-    component Label: Text { color: "#ececf4"; font.family: box.fontName; font.pixelSize: 14; elide: Text.ElideRight }
+    component Label: Text { textFormat: Text.PlainText; color: "#ececf4"; font.family: box.fontName; font.pixelSize: 14; elide: Text.ElideRight }
     component Note: Label { color: "#9a9aac"; font.pixelSize: 13 }
     component Title: Label { font.pixelSize: 17; font.bold: true; topPadding: 16 }
     component Card: Rectangle {                      // выбор, внутри нарисован пример
@@ -209,7 +209,7 @@ FocusScope {
                         Rectangle {
                             anchors.fill: parent; radius: 8 * th.modelData.corner; color: th.modelData.bg || "#14141e"; border.color: "#20ffffff"
                             Rectangle { x: 8; y: 8; width: 24; height: 24; radius: 6 * th.modelData.corner; color: th.a }
-                            Text { x: 40; y: 8; height: 24; verticalAlignment: Text.AlignVCenter; text: qsTr("Аа"); color: th.modelData.sung || th.a; font.family: th.modelData.words; font.pixelSize: 17; font.bold: true }
+                            Text { textFormat: Text.PlainText; x: 40; y: 8; height: 24; verticalAlignment: Text.AlignVCenter; text: qsTr("Аа"); color: th.modelData.sung || th.a; font.family: th.modelData.words; font.pixelSize: 17; font.bold: true }
                             Rectangle { x: 8; anchors.bottom: parent.bottom; anchors.bottomMargin: 8; width: parent.width - 16; height: 4; radius: 2 * th.modelData.corner; color: "#30ffffff"
                                 Rectangle { width: parent.width * 0.45; height: 4; radius: parent.radius; color: th.a } }
                         }
@@ -441,7 +441,7 @@ FocusScope {
                 Rectangle { visible: box.look.strip === "line"; x: 52; width: parent.width - 100; height: 4; radius: 2 * player.round; color: "#40ffffff"; anchors.verticalCenter: parent.verticalCenter
                     Rectangle { width: parent.width * 0.4; height: 4; radius: parent.radius; color: box.accent } }
                 Rectangle { anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; width: 24; height: 24; radius: 12 * player.round; color: box.accent
-                    Text { anchors.centerIn: parent; text: "▶"; font.pixelSize: 10; color: "#0c0c12" } }
+                    Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "▶"; font.pixelSize: 10; color: "#0c0c12" } }
             }
         }
         Note { text: qsTr("Пример: слова в zen") }

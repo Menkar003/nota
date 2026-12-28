@@ -94,7 +94,7 @@ NOT_NAME = re.compile(r"^Отмет\w+ .?Нравится|\d.*(просмотр|
 
 def _track(d: dict) -> YtTrack | None:
     """Ответ YT Music → песня."""
-    if not d.get("videoId") or d.get("isAvailable") is False:
+    if not VID.fullmatch(d.get("videoId") or "") or d.get("isAvailable") is False:       # номер идёт в имя файла
         return None
     who = [a["name"] for a in d.get("artists") or [] if a.get("name") and (a.get("id") or not NOT_NAME.search(a["name"]))]
     wid = next((a.get("id") for a in d.get("artists") or [] if a.get("name")), None)

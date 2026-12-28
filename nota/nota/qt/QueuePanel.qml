@@ -37,7 +37,7 @@ Rectangle {
         }
     }
 
-    Text { id: ttl; x: 20; y: qp.topInset + 10; text: qsTr("Очередь"); color: "#ffffff"; font.family: qp.fontName; font.pixelSize: 22; font.weight: Font.Bold }
+    Text { textFormat: Text.PlainText; id: ttl; x: 20; y: qp.topInset + 10; text: qsTr("Очередь"); color: "#ffffff"; font.family: qp.fontName; font.pixelSize: 22; font.weight: Font.Bold }
 
     Rectangle {     // играет сейчас
         id: nowBox
@@ -46,10 +46,10 @@ Rectangle {
         Pic { x: 10; anchors.verticalCenter: parent.verticalCenter; width: 52; height: 52; source: qp.now.thumb || "" }
         Column {
             x: 74; width: parent.width - 110; anchors.verticalCenter: parent.verticalCenter; spacing: 1
-            Text { width: parent.width; elide: Text.ElideRight; text: qp.now.title || ""; color: "#ffffff"; font.family: qp.fontName; font.pixelSize: 15; font.weight: Font.Bold }
-            Text { width: parent.width; elide: Text.ElideRight; text: qp.now.artist || ""; color: "#c4c4d2"; font.family: qp.fontName; font.pixelSize: 13 }
+            Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: qp.now.title || ""; color: "#ffffff"; font.family: qp.fontName; font.pixelSize: 15; font.weight: Font.Bold }
+            Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: qp.now.artist || ""; color: "#c4c4d2"; font.family: qp.fontName; font.pixelSize: 13 }
         }
-        Text { anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
+        Text { textFormat: Text.PlainText; anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
             text: player.paused ? "❚❚" : "♪"; color: Qt.lighter(qp.accent, 1.5); font.pixelSize: player.paused ? 11 : 16 }
     }
 
@@ -82,7 +82,7 @@ Rectangle {
             }
         }
         section.property: "part"
-        section.delegate: Text {
+        section.delegate: Text { textFormat: Text.PlainText;
             required property string section
             width: ListView.view.width
             leftPadding: 8; topPadding: 12; bottomPadding: 6
@@ -109,19 +109,19 @@ Rectangle {
             Column {
                 x: rh.hovered ? 82 : 58; width: parent.width - x - 56; anchors.verticalCenter: parent.verticalCenter
                 Behavior on x { NumberAnimation { duration: 110 } }
-                Text { width: parent.width; elide: Text.ElideRight; text: row.title; color: "#ececf4"; font.family: qp.fontName; font.pixelSize: 14 }
-                Text { width: parent.width; elide: Text.ElideRight; text: row.artist; color: "#8a8aa0"; font.family: qp.fontName; font.pixelSize: 12 }
+                Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: row.title; color: "#ececf4"; font.family: qp.fontName; font.pixelSize: 14 }
+                Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: row.artist; color: "#8a8aa0"; font.family: qp.fontName; font.pixelSize: 12 }
             }
-            Text { visible: !rh.hovered; anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
+            Text { textFormat: Text.PlainText; visible: !rh.hovered; anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
                 text: row.dur; color: "#8a8aa0"; font.pixelSize: 12 }
-            Text {
+            Text { textFormat: Text.PlainText;
                 visible: rh.hovered
                 anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
                 text: "✕"; color: xm.containsMouse ? "#ffffff" : "#b0b0c4"; font.pixelSize: 15
                 MouseArea { id: xm; anchors.fill: parent; anchors.margins: -10; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: player.queueRemove(row.index) }
             }
-            Text {
+            Text { textFormat: Text.PlainText;
                 visible: rh.hovered || grip.pressed
                 x: 8; anchors.verticalCenter: parent.verticalCenter
                 text: "⠿"; color: "#b0b0c4"; font.pixelSize: 17
@@ -172,7 +172,7 @@ Rectangle {
             color: Qt.lighter(qp.accent, 1.5)
         }
     }
-    Text {
+    Text { textFormat: Text.PlainText;
         visible: list.count === 0
         anchors.horizontalCenter: list.horizontalCenter
         y: list.y + 40
@@ -208,7 +208,7 @@ Rectangle {
         width: parent.width; height: player.autoCan ? 46 : 0; visible: height > 0
         anchors.bottom: parent.bottom; anchors.bottomMargin: list.count > 0 ? foot.height : 0
         Rectangle { width: parent.width; height: 1; color: "#14ffffff" }
-        Text { x: 20; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Автовоспроизведение"); color: "#ececf4"; font.family: qp.fontName; font.pixelSize: 14 }
+        Text { textFormat: Text.PlainText; x: 20; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Автовоспроизведение"); color: "#ececf4"; font.family: qp.fontName; font.pixelSize: 14 }
         Rectangle {
             anchors.right: parent.right; anchors.rightMargin: 20; anchors.verticalCenter: parent.verticalCenter
             width: 38; height: 22; radius: 11
@@ -225,8 +225,8 @@ Rectangle {
         width: parent.width; height: 48; anchors.bottom: parent.bottom
         visible: list.count > 0
         Rectangle { width: parent.width; height: 1; color: "#14ffffff" }
-        Text { x: 20; anchors.verticalCenter: parent.verticalCenter; text: browser.queueTotal; color: "#a0a0b4"; font.family: qp.fontName; font.pixelSize: 12; width: parent.width - 20 - 188; elide: Text.ElideRight }
-        Text {
+        Text { textFormat: Text.PlainText; x: 20; anchors.verticalCenter: parent.verticalCenter; text: browser.queueTotal; color: "#a0a0b4"; font.family: qp.fontName; font.pixelSize: 12; width: parent.width - 20 - 188; elide: Text.ElideRight }
+        Text { textFormat: Text.PlainText;
             objectName: "saveQueueBtn"
             visible: browser.accountObj.state === "in" && player.autoCan
             anchors.right: clearT.left; anchors.rightMargin: 18; anchors.verticalCenter: parent.verticalCenter
@@ -234,7 +234,7 @@ Rectangle {
             color: sv.containsMouse ? "#ffffff" : Qt.lighter(qp.accent, 1.5); font.family: qp.fontName; font.pixelSize: 13; font.bold: true
             MouseArea { id: sv; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.saveQueue() }
         }
-        Text {
+        Text { textFormat: Text.PlainText;
             id: clearT
             anchors.right: parent.right; anchors.rightMargin: 20; anchors.verticalCenter: parent.verticalCenter
             text: qsTr("Очистить")

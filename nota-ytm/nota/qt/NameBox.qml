@@ -15,7 +15,7 @@ Popup {
     function done() { if (name.text.trim() === "") return; browser.makeList(name.text); close() }
     contentItem: Column {
         spacing: 14
-        Text { text: box.heading; color: "#ffffff"; font.family: box.fontName; font.pixelSize: 20; font.bold: true }
+        Text { textFormat: Text.PlainText; text: box.heading; color: "#ffffff"; font.family: box.fontName; font.pixelSize: 20; font.bold: true }
         TextField {
             id: name
             objectName: "listName"
@@ -26,7 +26,7 @@ Popup {
             Keys.onReturnPressed: box.done()
             Keys.onEnterPressed: box.done()
         }
-        Text { text: qsTr("Появится в твоём YouTube Music, видеть его будешь только ты."); width: parent.width; wrapMode: Text.Wrap; color: "#9a9aac"; font.family: box.fontName; font.pixelSize: 12 }
+        Text { textFormat: Text.PlainText; text: qsTr("Появится в твоём YouTube Music, видеть его будешь только ты."); width: parent.width; wrapMode: Text.Wrap; color: "#9a9aac"; font.family: box.fontName; font.pixelSize: 12 }
         Row {
             anchors.right: parent.right
             spacing: 10

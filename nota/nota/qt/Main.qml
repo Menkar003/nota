@@ -277,7 +277,7 @@ Window {
             anchors.rightMargin: 24
             y: win.mix(17, 18)
             spacing: win.mix(2, 4)
-            Text {     // размер меняется масштабом: шрифт по целым точкам дёргался бы
+            Text { textFormat: Text.PlainText;     // размер меняется масштабом: шрифт по целым точкам дёргался бы
                 transformOrigin: Item.TopLeft
                 scale: player.title ? win.mix(17 / 26, 1) : 14 / 26
                 width: Math.min(parent.width, zenView.rowRoom > 0 && win.zenPage ? Math.max(120, bar.width - 96 - zenView.rowRoom) : parent.width) / scale
@@ -292,7 +292,7 @@ Window {
                 MouseArea { anchors.fill: parent; enabled: !win.bigBar && player.title !== ""
                     cursorShape: Qt.PointingHandCursor; onClicked: player.setPage("zen") }
             }
-            Text {   // конец альбома — понятно, что музыка кончилась, а не зависла
+            Text { textFormat: Text.PlainText;   // конец альбома — понятно, что музыка кончилась, а не зависла
                 width: parent.width
                 visible: player.ended
                 text: "■  " + player.endText + qsTr("  ·  ▶ — сыграть сначала")
@@ -337,10 +337,10 @@ Window {
                 opacity: Math.max(0, win.big * 2 - 1)
                 visible: opacity > 0 && !player.ended && (player.bpm > 0 || player.keyName !== "")
                 readonly property int k: ((Math.floor(zenView.beatX) % 4) + 4) % 4
-                Text { text: "♩"; color: zenView.beatOn ? beatRow.tone : Qt.darker(beatRow.tone, 1.8); font.pixelSize: 15; visible: player.bpm > 0 }
-                Text { text: Math.round(player.bpm) + " BPM"; color: "#e8e8f0"; font.pixelSize: 14; font.bold: true; visible: player.bpm > 0 }
-                Text { text: "·"; color: "#5a5a70"; font.pixelSize: 14; visible: player.bpm > 0 && player.keyName !== "" }
-                Text { text: player.keyName; color: beatRow.tone; font.pixelSize: 14; visible: player.keyName !== "" }
+                Text { textFormat: Text.PlainText; text: "♩"; color: zenView.beatOn ? beatRow.tone : Qt.darker(beatRow.tone, 1.8); font.pixelSize: 15; visible: player.bpm > 0 }
+                Text { textFormat: Text.PlainText; text: Math.round(player.bpm) + " BPM"; color: "#e8e8f0"; font.pixelSize: 14; font.bold: true; visible: player.bpm > 0 }
+                Text { textFormat: Text.PlainText; text: "·"; color: "#5a5a70"; font.pixelSize: 14; visible: player.bpm > 0 && player.keyName !== "" }
+                Text { textFormat: Text.PlainText; text: player.keyName; color: beatRow.tone; font.pixelSize: 14; visible: player.keyName !== "" }
                 Row {
                     spacing: 6
                     visible: player.bpm > 0
@@ -360,7 +360,7 @@ Window {
             }
         }
 
-        Text {   // дальше ▸ …
+        Text { textFormat: Text.PlainText;   // дальше ▸ …
             anchors.right: parent.right
             anchors.rightMargin: 48
             y: 22
@@ -402,7 +402,7 @@ Window {
                     scale: rpm.pressed ? 0.85 : rpm.containsMouse ? 1.12 : 1
                     Behavior on scale { NumberAnimation { duration: 120 } }
                     Behavior on color { ColorAnimation { duration: 200 } } }
-                Text { visible: player.repeatMode === 2; anchors.centerIn: parent; text: "1"; color: Qt.lighter(win.accent, 1.5); font.pixelSize: 9; font.bold: true }
+                Text { textFormat: Text.PlainText; visible: player.repeatMode === 2; anchors.centerIn: parent; text: "1"; color: Qt.lighter(win.accent, 1.5); font.pixelSize: 9; font.bold: true }
                 Rectangle { anchors.horizontalCenter: parent.horizontalCenter; y: 30; width: 4; height: 4; radius: 2; color: Qt.lighter(win.accent, 1.5); visible: player.repeatMode > 0 }
                 MouseArea { id: rpm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: player.cycleRepeat() }
             }
@@ -413,7 +413,7 @@ Window {
             Item { width: 10; height: 1 }
             Item {   // громкость: тянуть мышкой, клик или колёсико (MouseArea поверх полосок, не внутри Row — Row сдвигал её вбок)
                 width: volBars.width; height: 24
-                Text {      // сколько процентов: под мышкой и пока меняется
+                Text { textFormat: Text.PlainText;      // сколько процентов: под мышкой и пока меняется
                     objectName: "volText"
                     property bool live: false
                     readonly property int vol: Math.round(player.volume)
@@ -510,8 +510,8 @@ Window {
             height: 18
             visible: player.title !== ""
             readonly property real frac: player.duration > 0 ? Math.min(player.position / player.duration, 1) : 0
-            Text { id: tl; text: win.fmt(player.position); color: win.vizFull ? "#d0d0dc" : "#a0a0b4"; font.pixelSize: 13; style: win.vizFull ? Text.Raised : Text.Normal; styleColor: "#c0000000"; anchors.verticalCenter: parent.verticalCenter }
-            Text { id: tr; text: win.fmt(player.duration); color: win.vizFull ? "#d0d0dc" : "#a0a0b4"; font.pixelSize: 13; style: win.vizFull ? Text.Raised : Text.Normal; styleColor: "#c0000000"; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter }
+            Text { textFormat: Text.PlainText; id: tl; text: win.fmt(player.position); color: win.vizFull ? "#d0d0dc" : "#a0a0b4"; font.pixelSize: 13; style: win.vizFull ? Text.Raised : Text.Normal; styleColor: "#c0000000"; anchors.verticalCenter: parent.verticalCenter }
+            Text { textFormat: Text.PlainText; id: tr; text: win.fmt(player.duration); color: win.vizFull ? "#d0d0dc" : "#a0a0b4"; font.pixelSize: 13; style: win.vizFull ? Text.Raised : Text.Normal; styleColor: "#c0000000"; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter }
             Rectangle {
                 id: track
                 anchors.left: tl.right; anchors.leftMargin: 14
@@ -566,7 +566,7 @@ Window {
     }
 
     // ---------- всплывающая подпись ----------
-    Text {
+    Text { textFormat: Text.PlainText;
         id: toast
         anchors.horizontalCenter: parent.horizontalCenter
         // в библиотеке — над нижней панелью (сверху мешает названию альбома), в zen — сверху
@@ -613,7 +613,7 @@ Window {
             }
             onDoubleClicked: header.toggleMax()
         }
-        Text {
+        Text { textFormat: Text.PlainText;
             anchors.centerIn: parent
             width: Math.min(implicitWidth, parent.width - 280)
             text: win.title
@@ -658,7 +658,7 @@ Window {
         signal clicked
         width: 24; height: 24; radius: 12 * player.round
         color: wm.pressed ? "#50ffffff" : wm.containsMouse ? "#34ffffff" : "#1effffff"
-        Text { visible: wb.kind === "help"; anchors.centerIn: parent; text: "?"; color: "#ffffff"; font.family: win.fontName; font.pixelSize: 14; font.bold: true }
+        Text { textFormat: Text.PlainText; visible: wb.kind === "help"; anchors.centerIn: parent; text: "?"; color: "#ffffff"; font.family: win.fontName; font.pixelSize: 14; font.bold: true }
         Rectangle { visible: wb.kind === "min"; x: 8; y: 14; width: 8; height: 2; color: "#ffffff" }
         Rectangle { visible: wb.kind === "max"; x: 8; y: 8; width: 8; height: 8; color: "transparent"; border.color: "#ffffff"; border.width: 2 }
         Rectangle { visible: wb.kind === "close"; anchors.centerIn: parent; width: 11; height: 2; rotation: 45; antialiasing: true; color: "#ffffff" }
@@ -751,7 +751,7 @@ Window {
         e.accepted = true
     }
 
-    component BarText: Text {
+    component BarText: Text { textFormat: Text.PlainText;
         color: win.vizFull ? "#e4e4ee" : "#b0b0c4"
         font.family: win.fontName
         font.pixelSize: 15

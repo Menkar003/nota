@@ -307,7 +307,7 @@ Item {
                 shadowEnabled: true; shadowBlur: 1.0; shadowOpacity: 0.7
                 shadowVerticalOffset: 12; shadowColor: "#000"
             }
-            Text {
+            Text { textFormat: Text.PlainText;
                 anchors.centerIn: parent
                 visible: !player.coverUrl
                 text: "♪"
@@ -415,9 +415,9 @@ Item {
                     id: rearHead
                     x: rearCard.pad; y: rearCard.pad; width: parent.width - rearCard.pad * 2
                     spacing: 4
-                    Text { width: parent.width; elide: Text.ElideRight; text: zen.rearInfo ? zen.rearInfo.album : ""; color: "#ffffff"
+                    Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: zen.rearInfo ? zen.rearInfo.album : ""; color: "#ffffff"
                         font.family: zen.fontName; font.bold: true; font.pixelSize: rearCard.height * 0.048 }
-                    Text { width: parent.width; elide: Text.ElideRight; text: zen.rearInfo ? zen.rearInfo.artist : ""; color: zen.hot
+                    Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: zen.rearInfo ? zen.rearInfo.artist : ""; color: zen.hot
                         font.family: zen.fontName; font.pixelSize: rearCard.height * 0.030 }
                 }
                 Repeater {
@@ -430,16 +430,16 @@ Item {
                         x: rearCard.pad + Math.floor(index / rearCard.rows) * (colW + rearCard.pad)
                         y: rearHead.y + rearHead.height + rearCard.pad * 0.5 + (index % rearCard.rows) * rearCard.rowH
                         width: colW; height: rearCard.rowH
-                        Text { id: rn; width: parent.px * 1.9; anchors.verticalCenter: parent.verticalCenter; text: modelData.cur ? "♪" : modelData.no
+                        Text { textFormat: Text.PlainText; id: rn; width: parent.px * 1.9; anchors.verticalCenter: parent.verticalCenter; text: modelData.cur ? "♪" : modelData.no
                             color: modelData.cur ? zen.hot : "#80ffffff"; font.family: zen.fontName; font.pixelSize: parent.px }
-                        Text { anchors.left: rn.right; anchors.right: rd.left; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                        Text { textFormat: Text.PlainText; anchors.left: rn.right; anchors.right: rd.left; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
                             elide: Text.ElideRight; text: modelData.title; color: modelData.cur ? zen.hot : "#e8e8f0"
                             font.family: zen.fontName; font.bold: modelData.cur; font.pixelSize: parent.px }
-                        Text { id: rd; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: modelData.time
+                        Text { textFormat: Text.PlainText; id: rd; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: modelData.time
                             color: modelData.cur ? zen.hot : "#80ffffff"; font.family: zen.fontName; font.pixelSize: parent.px }
                     }
                 }
-                Text { id: rearFoot; x: rearCard.pad; anchors.bottom: parent.bottom; anchors.bottomMargin: rearCard.pad
+                Text { textFormat: Text.PlainText; id: rearFoot; x: rearCard.pad; anchors.bottom: parent.bottom; anchors.bottomMargin: rearCard.pad
                     text: zen.rearInfo ? zen.rearInfo.foot : ""; color: "#80ffffff"; font.family: zen.fontName; font.pixelSize: rearCard.height * 0.024 }
             }
             Rectangle {     // свет: чем сильнее повёрнута, тем темнее; по лицу проходит блик
@@ -492,7 +492,7 @@ Item {
                     GradientStop { position: 0.88; color: edge.base }
                     GradientStop { position: 1; color: Qt.lighter(edge.base, 1.7) }
                 }
-                Text {
+                Text { textFormat: Text.PlainText;
                     anchors.centerIn: parent
                     width: edge.height * 0.88
                     rotation: 90
@@ -647,7 +647,7 @@ Item {
         signal clicked
         width: chipText.implicitWidth + 24; height: 30; radius: 15 * player.round
         color: solid ? Qt.tint("#d0101018", on ? Qt.alpha(zen.hot, 0.40) : chipMouse.containsMouse ? "#30ffffff" : "#12ffffff") : on ? Qt.alpha(zen.hot, 0.30) : chipMouse.containsMouse ? "#30ffffff" : "#18ffffff"
-        Text { id: chipText; anchors.centerIn: parent; text: chip.label; color: chip.on ? "#ffffff" : "#c4c0d0"; font.family: zen.fontName; font.pixelSize: 13 }
+        Text { textFormat: Text.PlainText; id: chipText; anchors.centerIn: parent; text: chip.label; color: chip.on ? "#ffffff" : "#c4c0d0"; font.family: zen.fontName; font.pixelSize: 13 }
         MouseArea { id: chipMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: chip.clicked() }
     }
     HoverHandler { id: zenHover }
@@ -738,7 +738,7 @@ Item {
         width: tapText.implicitWidth + 36; height: 40; radius: 20 * player.round
         color: "#d0101018"
         border.color: Qt.alpha(zen.hot, 0.6)
-        Text {
+        Text { textFormat: Text.PlainText;
             id: tapText
             anchors.centerIn: parent
             text: qsTr("Пробел — началась следующая строка (") + (player.line + 1) + "/" + player.lines.length + qsTr(")   ·   Backspace — назад   ·   P — пауза   ·   Esc — отмена")
@@ -746,7 +746,7 @@ Item {
         }
     }
 
-    Text {     // ищу текст (надпись «инструментал» убрана по просьбе)
+    Text { textFormat: Text.PlainText;     // ищу текст (надпись «инструментал» убрана по просьбе)
         anchors.horizontalCenter: coverBox.horizontalCenter
         anchors.top: coverBox.bottom
         anchors.topMargin: 18
