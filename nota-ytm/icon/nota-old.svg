@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b1b2b"/>
+      <stop offset="1" stop-color="#0c0c12"/>
+    </linearGradient>
+    <linearGradient id="bars" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#5b3a8c"/>
+      <stop offset="0.55" stop-color="#3d95e0"/>
+      <stop offset="1" stop-color="#8de0d0"/>
+    </linearGradient>
+    <linearGradient id="note" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#8de0d0"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="232" height="232" rx="52" fill="url(#bg)"/>
+  <rect x="12.5" y="12.5" width="231" height="231" rx="51.5" fill="none" stroke="#2f2f48" stroke-width="1"/>
+  <!-- спектр -->
+  <g fill="url(#bars)" opacity="0.9">
+    <rect x="40"  y="176" width="14" height="44" rx="3"/>
+    <rect x="60"  y="150" width="14" height="70" rx="3"/>
+    <rect x="80"  y="164" width="14" height="56" rx="3"/>
+    <rect x="100" y="186" width="14" height="34" rx="3"/>
+    <rect x="120" y="170" width="14" height="50" rx="3"/>
+    <rect x="140" y="194" width="14" height="26" rx="3"/>
+    <rect x="160" y="180" width="14" height="40" rx="3"/>
+    <rect x="180" y="198" width="14" height="22" rx="3"/>
+    <rect x="200" y="188" width="14" height="32" rx="3"/>
+  </g>
+  <!-- нота ♫ -->
+  <g fill="url(#note)">
+    <path d="M104 48 L184 34 L184 132 L170 132 L170 66 L118 75 L118 146 L104 146 Z"/>
+    <ellipse cx="94" cy="148" rx="24" ry="18" transform="rotate(-20 94 148)"/>
+    <ellipse cx="160" cy="134" rx="24" ry="18" transform="rotate(-20 160 134)"/>
+  </g>
+</svg>

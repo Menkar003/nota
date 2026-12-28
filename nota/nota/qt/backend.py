@@ -1,0 +1,1776 @@
+"""Мост между QML и частями консольной nota (библиотека, тексты, обложки, разбор, фоны)."""
+from __future__ import annotations
+
+import bisect
+import hashlib
+import io
+import json
+import math
+import os
+import random
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+import numpy as np
+
+sys.setswitchinterval(0.001)      # фоновые потоки отдают Питон окну за 1 мс, а не за 5 — меньше рывков
+from collections import Counter
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Property, QStandardPaths, Qt, Signal, Slot, QTimer
+from PySide6.QtGui import QFontDatabase, QImage, QImageReader
+from PySide6.QtQuick import QQuickImageProvider
+
+from ..clip import Clip
+from .. import library, lyrics as lyr, manual, musicinfo, ytm
+from .. import instruments as ins
+from ..spectrum import Spectrum
+from . import session
+from .mpv import Mpv
+from .items import canvas_image
+from .index import Index
+from ..app import DEFAULTS as APP_DEFAULTS
+from .. import i18n
+from ..i18n import T
+
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "nota" / "config.json"
+QT_CONFIG = CONFIG.with_name("qt.json")     # своё: чтобы не мешать консольной nota
+MUSIC = QStandardPaths.writableLocation(QStandardPaths.MusicLocation) or "~/Music"      # «Музыка» на языке системы
+DEFAULTS = {"roots": [MUSIC, "~/Диск/Музыка"], "skip": ["voice_messages"], "volume": 70,
+            "lyrics_online": True, "covers_online": True}
+SWAP_OWN = 0.5        # как часто обложка меняется переходом своего жанра (огонь у метала и т. д.)
+VIEWS = ["scene", "spectrum", "viz", "wave", "off"]
+WAVES = [T("лепестки"), T("пучок"), T("три линии")]
+SCENE_NAMES = {"fire": T("огонь"), "winter": T("зимний лес"), "ambient": T("волны"), "mc": "Minecraft"}
+VIEW_NAMES = {"scene": T("фон по жанру"), "spectrum": T("спектр"), "viz": T("визуализатор (V — следующий эффект)"),
+              "wave": T("обложка и волна (V — другая)"), "off": T("ничего")}
+PREFETCH = 2
+LYRSYNC = Path(__file__).resolve().parents[2] / "tools" / "align.sh"   # время строк для текста без таймингов
+TAP_LAG = 0.12   # палец отстаёт от уха
+LEAD = 0.35   # строка начинает въезжать раньше: анимация ~0,4 с кончается как раз к голосу
+
+
+def cover_accent(img) -> str:
+    """Главный «живой» цвет обложки: частый и не серый (как в консольной nota)."""
+    import colorsys
+    small = img.convert("RGB").resize((48, 48))
+    pal = small.quantize(8).convert("RGB").getcolors(48 * 48) or []
+    best, score = (0x2c, 0x8c, 0x98), -1
+    for cnt, (r, g, b) in pal:
+        hh, l, sat = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+        sc = cnt * (0.15 + sat) * (1 if 0.12 < l < 0.85 else 0.2)
+        if sc > score:
+            best, score = (r, g, b), sc
+    hh, l, sat = colorsys.rgb_to_hls(*(c / 255 for c in best))
+    r, g, b = colorsys.hls_to_rgb(hh, max(l, 0.5), min(sat * 1.2, 1))
+    return "#%02x%02x%02x" % (int(r * 255), int(g * 255), int(b * 255))
+
+
+def mix(c1: str, c2: str, f: float) -> str:
+    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02x%02x%02x" % tuple(round(x + (y - x) * f) for x, y in zip(a, b))
+
+
+def cover_backdrop(img, accent: str) -> QImage:
+    """Размытая обложка для фона окна. Считается один раз на песню (в потоке), видеокарту не грузит."""
+    from PIL import Image, ImageEnhance, ImageFilter
+    img = img.convert("RGB")
+    w, h = img.size
+    ch = min(h, w * 10 // 16)
+    img = img.crop((0, (h - ch) // 2, w, (h - ch) // 2 + ch)).resize((64, 40), Image.LANCZOS)
+    img = ImageEnhance.Color(img.filter(ImageFilter.GaussianBlur(8))).enhance(1.25)
+    a = np.asarray(img, dtype=np.float32)
+    tint = np.array([int(accent[i:i + 2], 16) for i in (1, 3, 5)], dtype=np.float32) / 5.5
+    a = a * 0.5 + tint * 0.5
+    luma = float((a @ np.array([0.3, 0.59, 0.11], dtype=np.float32)).mean())
+    a *= min(1.0, 72 / max(luma, 1))          # светлая обложка: белый текст должен читаться
+    big = np.stack([np.asarray(Image.fromarray(a[:, :, k]).resize((960, 600), Image.BICUBIC)) for k in range(3)], axis=2)
+    big = big * np.linspace(0.8, 0.46, 600, dtype=np.float32)[:, None, None]
+    big += np.random.default_rng(1).uniform(-0.9, 0.9, (600, 960, 1))    # без полос на плавных переходах
+    out = np.ascontiguousarray(np.clip(big + 0.5, 0, 255).astype(np.uint8))
+    return QImage(out.data, 960, 600, 960 * 3, QImage.Format_RGB888).copy()
+
+
+WAVE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "nota" / "wave"
+WAVE_N = 400
+COVER_DIR = WAVE_DIR.with_name("cover-1600")      # ужатые большие обложки
+
+
+def wave_peaks(pcm) -> list[float]:
+    """Громкость песни, WAVE_N кусочков 0..1."""
+    if len(pcm) < WAVE_N * 10:
+        return []
+    m = len(pcm) // WAVE_N
+    rms = np.array([np.sqrt(np.mean(pcm[i * m:(i + 1) * m].astype(np.float32) ** 2)) for i in range(WAVE_N)])
+    top = float(rms.max())
+    return [round(float(x), 3) for x in (rms / top) ** 1.3] if top > 0 else []
+
+
+class CoverProvider(QQuickImageProvider):
+    def __init__(self):
+        super().__init__(QQuickImageProvider.Image)
+        self.imgs = {}               # последние обложки: старая нужна, пока идёт переход
+        self.back = QImage()
+
+    def put(self, key, img):
+        self.imgs.pop(key, None)
+        self.imgs[key] = img
+        while len(self.imgs) > 3:
+            self.imgs.pop(next(iter(self.imgs)))
+
+    def requestImage(self, id, size, requested):
+        if id.startswith("back"):
+            return self.back
+        img, w = self.imgs.get(id, QImage()), requested.width()
+        # маленькую ужать тут, а не отдавать видеокарте 1600 точек: было рвано и долго
+        return img.scaledToWidth(w, Qt.SmoothTransformation) if 0 < w < img.width() * 0.6 else img
+
+
+def prop(typ, name, notify):
+    """Свойство только для чтения, значение в self._<name>."""
+    return Property(typ, lambda self: getattr(self, "_" + name), notify=notify)
+
+
+# свой вид: accent, bg, sung — "#rrggbb" или "" (от обложки); corner — во сколько раз круглее углы; back — яркость размытой обложки;
+# side — темнота левой колонки; tile — ширина плитки; strip — wave / line; font, words — шрифт ноты и слов; wsize — размер слов; align — left / center
+LOOK = dict(accent="", bg="", sung="", corner=1.0, back=1.0, side=0.22, tile=210.0, strip="wave", font="Noto Sans", words="Inter", wsize=1.0, align="left")
+LOOK_RANGE = dict(corner=(0, 2), back=(0, 1), side=(0, 0.7), tile=(140, 380), wsize=(0.6, 1.5))
+LOOK_FONTS = ["Noto Sans", "Inter", "Montserrat", "Nunito", "Comfortaa", "PT Serif", "Playfair Display", "Oswald", "Unbounded", "Caveat", "JetBrains Mono"]
+
+
+def look_fonts() -> list[str]:
+    """Из списка — только те, что стоят на этом компе (два обычных — всегда)."""
+    have = {f.split(" [")[0] for f in QFontDatabase.families()}
+    return [f for f in LOOK_FONTS if f in have or f in (LOOK["font"], LOOK["words"])]
+
+
+def look_value(key, v):
+    """Проверенное значение настройки вида или None."""
+    if key in ("accent", "bg", "sung"):
+        return v if isinstance(v, str) and (v == "" or re.fullmatch("#[0-9a-f]{6}", v)) else None
+    if key in LOOK_RANGE:
+        lo, hi = LOOK_RANGE[key]
+        ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+        return round(min(hi, max(lo, float(v))), 3) if ok else None
+    if key in ("font", "words"):
+        return v if v in look_fonts() else None
+    return v if (key, v) in (("strip", "wave"), ("strip", "line"), ("align", "left"), ("align", "center")) else None
+
+
+class Player(QObject):
+    trackChanged = Signal()
+    lookChanged = Signal()
+    _radioReady = Signal(int, object)
+    libraryChanged = Signal()             # сыграла песня с YouTube
+    coverChanged = Signal()
+    lyricsChanged = Signal()
+    lyrModeChanged = Signal()
+    lineChanged = Signal()
+    tick = Signal()
+    infoChanged = Signal()
+    viewChanged = Signal()
+    statusChanged = Signal()
+
+    # сигналы из фоновых потоков (Qt сам доставит их в главный)
+    _coverReady = Signal(int, object)
+    _lyricsReady = Signal(int, object)
+    _toastLater = Signal(int, str)
+    queueChanged = Signal()
+    _libraryReady = Signal(object)
+    libraryLoaded = Signal()
+    coverData = Signal(int, object)
+    seeked = Signal()
+    volumeChanged = Signal()
+    pausedChanged = Signal()
+    _filesReady = Signal(object, str)
+    pageChanged = Signal()
+    _instrDone = Signal(str)
+    waveChanged = Signal()
+    _waveReady = Signal(int, object)
+
+    def __init__(self, files: list[str], cover_provider: CoverProvider, resume: dict | None = None):
+        super().__init__()
+        self.cfg = dict(APP_DEFAULTS)
+        self.cfg.update(DEFAULTS)
+        for f in (CONFIG, QT_CONFIG):
+            try:
+                self.cfg.update(json.loads(f.read_text()))
+            except Exception:
+                pass
+        self.covers = cover_provider
+        self.tracks: list[library.Track] = []
+        self.order: list[int] = []
+        self.mine: list[bool] = []    # для каждого места в order: добавлено руками (играет раньше остатка альбома)
+        self.opos = -1
+        self._resume, self._resumeExtra = resume, []      # прошлый сеанс (session.py)
+        self._waiting = None          # (videoId, секунда): песня с YouTube ещё качается
+        self._fails = 0               # сколько песен подряд не загрузилось
+        self.radio = False            # очередь дополняется сама похожими песнями
+        self._radioFor = ""           # для какой песни похожие уже попросили
+        self._listed: list = []       # список, который включили, в его порядке
+        self._base: list = []         # порядок до перемешивания; пусто — не перемешано
+        self.auto: set = set()        # песни, которые добавило автовоспроизведение
+        self.yt_played = 0
+        self._startAt = self._loadAt = 0.0
+        self.gen = 0
+        self.repeat_all = self.repeat_one = False
+        self._repKeep = False         # «повторять всё» включили кнопкой — и для следующего списка
+        self._moods, self._mood = [], ""      # каких похожих можно попросить и каких попросили
+        self.hated: set = set()       # «не нравится» — в похожие не ставить
+        self.index = Index(self.cfg)
+        self._page = "library"
+        self._loaded = False
+        self._pending: list = []
+
+        self._title = self._artist = self._album = self._meta = ""
+        self._coverUrl = ""
+        self._backUrl = ""           # размытая обложка — фон библиотеки
+        self._wave: list[float] = []  # волна песни для полосы перемотки
+        self._accent = "#2c8c98"
+        self._bg = "#0c0c12"
+        self._own = (self._accent, self._bg, "")      # цвет, фон и картинка от обложки
+        saved = self.cfg.get("look")                   # свой вид, см. LOOK
+        saved = saved if isinstance(saved, dict) else {}
+        if saved.get("square") and "corner" not in saved:      # из прежней версии
+            saved = dict(saved, corner=0)
+        self._look = dict(LOOK)
+        for k, v in saved.items():
+            if (v := look_value(k, v)) is not None:
+                self._look[k] = v
+        self._lookTimer = QTimer(self, singleShot=True, interval=500)      # ползунок тянут — на диск один раз
+        self._lookTimer.timeout.connect(lambda: self._save({"look": self._look}))
+        self._lines: list[str] = []
+        self._synced = False
+        self._lyrState = "none"   # loading / none / instrumental / ok
+        self._line = -1
+        self._sung = 0
+        self._position = self._duration = 0.0
+        self._paused = True
+        self._ended = False          # список/альбом доигран до конца
+        self._endText = ""
+        self._volume = float(self.cfg.get("volume", 70))
+        self._bpm = 0.0
+        self._phase = 0.0
+        self._keyName = ""
+        self._upNext = ""
+        self._upNextLevel = 0.0
+        self._view = self.cfg.get("qt_view", "scene") if self.cfg.get("qt_view") in VIEWS else "scene"
+        self._waveKind, self._waveRnd = self._new_wave(-1)     # волна: вид и характер, у каждой песни свои
+        self._wavePrev = (self._waveKind, self._waveRnd)
+        self._hasScene = False
+        # выключенные фоны по жанру (F): fire / winter / ambient / mc
+        self._scenesOff = [k for k in (self.cfg.get("scenes_off") or []) if k in SCENE_NAMES]
+        self._sceneKind = ""
+        try:                                                      # «обложка и волна», R по кругу: 0 стоит, 1 коробка, 2 диск
+            self._spinMode = int(self.cfg.get("qt_spin", 0)) % 3  # раньше тут было да/нет
+        except (TypeError, ValueError):
+            self._spinMode = 0
+        self._discZen = bool(self.cfg.get("qt_disc_zen", False))  # обычный zen: диск вместо обложки (тоже R)
+        self._letters = bool(self.cfg.get("lyr_letters", True))   # подсветка: буквы (True) или вся строка (K)
+        self._tap = False              # разметка руками (T): пробел на начале каждой строки
+        self._tapTimes = []
+        self._syncProc = None          # tools/align.sh для текущей песни
+        self._syncTried = set()        # за сеанс: не пробовать одну песню по кругу
+        self._sceneOn = True
+        self._status = T("загружаю…")
+        self._toast = ""
+        self.lyrics = None
+        self.vocals = None
+
+        self.mpv = Mpv(self._volume)
+        self.mpv.event.connect(self._mpv_event)
+        self.spec = Spectrum()
+        self.scene = ins.Scene()
+        self.analyzer = ins.Analyzer()
+        self.fetch = ytm.Fetcher()
+        self._clip = Clip(self)
+        self.fetch.ready.connect(self._on_audio)
+        self.fetch.failed.connect(self._on_audio_fail)
+        self._radioReady.connect(self._on_radio)
+        self._slow = QTimer(self, singleShot=True, interval=900)      # быстрая загрузка — без надписи
+        self._slow.timeout.connect(lambda: self.showToast(T("загружаю…")) if self._waiting else None)
+        self.analyzer.on_done = lambda uid: self._instrDone.emit(uid)
+        self.scene_item = None
+        self.spec_item = None
+        self._coverMem, self._coverLock = {}, threading.Lock()      # последние готовые обложки
+        self.soft_item = None        # волна сквозь обложку в zen
+        self._last_soft = 0.0
+        self._last_soft_spec = 0.0
+        # визуализатор (шейдеры): 16 полос спектра, бас/середина/верха, своё время (бежит быстрее под громкую музыку)
+        self._vizBands = [0.0] * 16
+        self._vizSm = np.zeros(16)
+        self._vizBass = self._vizMid = self._vizTreb = 0.0
+        self._vizTime = 0.0
+        # визуализатор = основа (свой эффект или обложка) + иногда фильтр поверх (эффект из коллекции)
+        self._vizBase, self._vizFilt = 0, -1
+        self._vizPrev = (0, -1)
+        self._vizFull = bool(self.cfg.get("qt_viz_full", False))   # только визуализатор: обложка и текст спрятаны
+        self._vizLast = time.monotonic()
+
+        self._coverReady.connect(self._on_cover)
+        self._waveReady.connect(self._on_wave)
+        self._toastLater.connect(lambda gen, s: self.showToast(s) if gen == self.gen else None)
+        self._lyricsReady.connect(self._on_lyrics)
+        self._libraryReady.connect(self._on_library)
+        self._instrDone.connect(self._on_instr)
+        self._filesReady.connect(self._on_files)
+
+        self.timer = QTimer(self)
+        self.timer.setInterval(16)
+        self.timer.timeout.connect(self._frame)
+        self.timer.start()
+        self._last_scene = 0.0
+
+        threading.Thread(target=self._load, args=(files,), daemon=True).start()
+
+    # ---------------- очередь ----------------
+    def _read_paths(self, files) -> list:
+        """Файлы и папки → песни (папки целиком, .cue раскрываются)."""
+        paths = []
+        for f in files:
+            f = os.path.abspath(os.path.expanduser(f))
+            if os.path.isdir(f):
+                paths += [(p, f) for p in sorted(library.find_files([f], self.cfg["skip"]), key=library.natural)]
+            elif os.path.splitext(f)[1].lower() in library.AUDIO_EXT:
+                paths.append((f, os.path.dirname(f)))
+        out = [t for p, r in paths if (t := library.read_track(p, r))]
+        for t in out:
+            t.title = library.clean_title(t.title)
+        return library.expand_cue(out)
+
+    def _load(self, files):
+        self.index.load()
+        if self._resume and not files:          # в очереди были файлы не из библиотеки — прочитать их снова
+            lost = {u for u in self._resume["order"] if u not in self.index.path_idx}
+            paths = {u if os.path.exists(u) else u.rpartition("#")[0] for u in lost}
+            self._resumeExtra = [t for t in self._read_paths(sorted(x for x in paths if x and os.path.exists(x))) if t.uid in lost]
+        self._libraryReady.emit(self._read_paths(files) if files else [])
+
+    def open_files(self, paths, mode="play"):
+        """Открыть файлы (из «Файлов», второго запуска, MPRIS OpenUri): play — играть, queue — в очередь."""
+        threading.Thread(target=lambda: self._filesReady.emit(self._read_paths(paths), mode), daemon=True).start()
+
+    def _on_files(self, tracks, mode):
+        if not tracks:
+            return
+        if not self._loaded:
+            self._pending.append((tracks, mode))
+            return
+        idxs = self.index.add_files(tracks)
+        if mode == "queue" and self.order:
+            self.enqueue(idxs)
+        else:
+            self.play_list(idxs, 0)
+            self.setPage("zen")
+
+    def _restore(self):
+        """Прошлая очередь, песня и секунда — на паузе, само не заиграет."""
+        self.index.add_files(self._resumeExtra)
+        got = session.fit(self._resume, self.index.path_idx.get)
+        if got:
+            self.order, self.mine, opos, pos = got
+            self.repeat_all, self.repeat_one = bool(self._resume.get("repeat")), bool(self._resume.get("one"))
+            self.radio = bool(self._resume.get("radio")) and self.autoplay
+            self.auto = {i for u in self._resume.get("auto") or [] if (i := self.index.path_idx.get(u)) is not None}
+            self.play_at(opos, at=pos, paused=os.environ.pop("NOTA_PLAY", "0") != "1")
+
+    def place(self) -> float:
+        """Секунда для сеанса; пока mpv не открыл песню — та, с которой её просили начать."""
+        if self._ended:
+            return 0.0
+        return self.rel_pos() if self.mpv.props.get("time-pos") is not None and time.monotonic() - self._loadAt > 1 else self._startAt
+
+    def _on_library(self, extra):
+        self.tracks = self.index.tracks
+        self._loaded = True
+        self.index.add_files(session.read_yt())
+        self.libraryLoaded.emit()
+        if self._resume and not extra and not any(m == "play" for _, m in self._pending):
+            self._restore()
+        for tracks, mode in self._pending:
+            self._on_files(tracks, mode)
+        self._pending = []
+        if extra:
+            self.play_list(self.index.add_files(extra), 0)
+            self.setPage("zen")
+        self._set("status", T("{0} треков, {1} исполнителей").format(len(self.index.kept), len(self.index.by_artist)))
+
+    def play_list(self, idxs: list[int], start: int = 0, shuffle=False, repeat=False, keep=True):
+        """Играть эти песни (номера в index.tracks), начиная со start."""
+        if not idxs:
+            return
+        idxs = list(idxs)
+        self._base = list(idxs) if shuffle else []
+        self._listed = list(idxs)
+        if shuffle:
+            first = idxs.pop(start)
+            random.shuffle(idxs)
+            idxs.insert(0, first)
+            start = 0
+        keep = [i for i, m in self.upcoming() if m] if keep else []     # добавленное руками не теряется, когда включают другой альбом
+        self.order = idxs[:start + 1] + keep + idxs[start + 1:]
+        self.mine = [False] * (start + 1) + [True] * len(keep) + [False] * (len(idxs) - start - 1)
+        self.repeat_all = repeat or self._repKeep
+        self.radio, self._radioFor = self.autoplay, ""        # альбом кончится — дальше похожие, как в YT Music
+        self.auto = set()
+        self.play_at(start)
+        gen = self.gen
+        QTimer.singleShot(50, self, lambda: gen == self.gen != self._moodGen and self._set_moods([], ""))      # похожие могли прийти раньше
+
+    def upcoming(self) -> list[tuple[int, bool]]:
+        """Что играет дальше: (номер песни, добавлена ли руками)."""
+        return list(zip(self.order[self.opos + 1:], self.mine[self.opos + 1:])) if self.opos >= 0 else []
+
+    def _set_upcoming(self, rows):
+        self.order[self.opos + 1:] = [i for i, _ in rows]
+        self.mine[self.opos + 1:] = [m for _, m in rows]
+        self._plan()
+        self.queueChanged.emit()
+
+    def enqueue(self, idxs: list[int], first=False):
+        """first — играть сразу после этой песни; иначе — после всего, что уже добавлено руками."""
+        idxs = list(idxs)
+        if not idxs:
+            return
+        if self.opos < 0 or not self.order:
+            self.play_list(idxs, 0)
+            return
+        rows = self.upcoming()
+        at = 0 if first else max((k + 1 for k, (_, m) in enumerate(rows) if m), default=0)
+        rows[at:at] = [(i, True) for i in idxs]
+        self._set_upcoming(rows)
+        name = self.tracks[idxs[0]].title if len(idxs) == 1 else T("песен: {0}").format(len(idxs))
+        self.showToast((T("следующей — ") if first else T("в очередь — ")) + name)
+        if self._ended:                        # всё уже доиграло — сразу и включить
+            self.play_at(self.opos + 1)
+
+    @Slot(int)
+    def queuePlay(self, n):
+        """Клик по n-й песне очереди. Перепрыгнули через добавленные руками — они сыграют после неё."""
+        rows = self.upcoming()
+        if not 0 <= n < len(rows):
+            return
+        if not rows[n][1]:
+            skipped = [r for r in rows[:n] if r[1]]
+            rows = [r for r in rows[:n] if not r[1]] + [rows[n]] + skipped + rows[n + 1:]
+            n -= len(skipped)
+            self.order[self.opos + 1:] = [i for i, _ in rows]
+            self.mine[self.opos + 1:] = [m for _, m in rows]
+        self.play_at(self.opos + 1 + n)
+
+    @Slot(int)
+    def queueRemove(self, n):
+        rows = self.upcoming()
+        if 0 <= n < len(rows):
+            del rows[n]
+            self._set_upcoming(rows)
+
+    @Slot(int, int)
+    def queueMove(self, a, b):
+        """Песню с места a поставить перед местом b (b = длина — в самый конец)."""
+        rows = self.upcoming()
+        if not (0 <= a < len(rows) and 0 <= b <= len(rows)) or b in (a, a + 1):
+            return
+        r = rows.pop(a)
+        b -= b > a
+        near = rows[b - 1] if b > 0 else rows[0]
+        rows.insert(b, (r[0], near[1]))        # куда положили, той части и принадлежит
+        self._set_upcoming(rows)
+
+    shuffled = Property(bool, lambda self: bool(self._base), notify=queueChanged)
+
+    def fill(self, whole: list[int]):
+        """Плейлист дочитался, а играть его начали с первой сотни — остальное в очередь."""
+        n = len(self._listed)
+        if self.opos < 0 or n < 50 or n >= len(whole) or whole[:n] != self._listed:
+            return
+        more, self._listed = whole[n:], list(whole)
+        rows = self.upcoming()
+        mine, auto = [r for r in rows if r[1]], [r for r in rows if not r[1] and r[0] in self.auto]
+        own = [i for i, m in rows if not m and i not in self.auto] + more
+        if self._base:
+            self._base += more
+            random.shuffle(own)
+        self._set_upcoming(mine + [(i, False) for i in own] + auto)
+
+    @Slot()
+    def toggleShuffle(self):
+        """Перемешать то, что играет (альбом, плейлист), не прерывая песню; ещё раз — вернуть порядок. Добавленное руками остаётся первым."""
+        if self.opos < 0 or not self.order:
+            return
+        cur, rows = self.order[self.opos], self.upcoming()
+        mine = [i for i, m in rows if m]
+        if self._base:
+            have, own = set(self.order), set(mine)
+            base = [i for i in self._base if i in have and i not in own]
+            k = base.index(cur) if cur in base else -1
+            head, tail = base[:k + 1] if k >= 0 else [cur], base[k + 1:]
+            self._base = []
+        else:
+            base = [i for i, m in zip(self.order, self.mine) if not m and i not in self.auto]
+            if len([i for i in base if i != cur]) < 2:          # радио: своих песен нет — мешать похожие
+                base = [i for i, m in zip(self.order, self.mine) if not m]
+            head, tail = [cur], [i for i in base if i != cur]
+            if len(tail) < 2:
+                self.showToast(T("перемешивать пока нечего"))
+                return
+            random.shuffle(tail)
+            self._base = base
+        known = {*head, *mine, *tail}
+        rest = [i for i, m in rows if not m and i not in known]             # похожие — в самом конце
+        self.order = head + mine + tail + rest
+        self.mine = [False] * len(head) + [True] * len(mine) + [False] * (len(tail) + len(rest))
+        self.opos = len(head) - 1
+        self._radioFor = ""
+        self._plan()
+        self.queueChanged.emit()
+        self.showToast(T("перемешано") if self._base else T("по порядку"))
+
+    @Slot()
+    def queueClear(self):
+        self.repeat_all = self._repKeep = self.radio = False         # очистил — значит, хватит: похожие снова не подсыпать
+        self._set_upcoming([])
+
+    def _plan(self):
+        """Разбор (Demucs) для этой и ближайших песен; с YouTube — загрузить эту и следующую."""
+        if self.opos < 0:
+            return
+        near = [self.order[self.opos]]
+        if self.opos + 1 < len(self.order) or self.repeat_all:
+            near.append(self.order[(self.opos + 1) % len(self.order)])
+        self.fetch.want([self.tracks[i].vid for i in near if self.index.is_yt(i)])
+        self._more()
+        nxt = [self.tracks[self.order[(self.opos + k) % len(self.order)]] for k in range(1, PREFETCH + 1)
+               if self.opos + k < len(self.order) or self.repeat_all]
+        self.analyzer.plan([t for t in [self.tracks[self.order[self.opos]]] + nxt if not isinstance(t, ytm.YtTrack)])
+
+    def cur_idx(self):
+        return self.order[self.opos] if self.order and self.opos >= 0 else None
+
+    def play_at(self, opos: int, at: float = 0.0, paused: bool = False):
+        if not self.order:
+            return
+        self._set("ended", False)
+        # каждый трек — своя волна в «обложка и волна»
+        self._wavePrev = (self._waveKind, self._waveRnd)
+        self._waveKind, self._waveRnd = self._new_wave(self._waveKind)
+        # каждый трек — свой эффект визуализатора (не тот же, что был)
+        self._viz_random()
+        self.opos = opos % len(self.order)
+        idx = self.order[self.opos]
+        tr = self.tracks[idx]
+        self.index.current = idx
+        self.gen += 1
+        gen = self.gen
+        if tr.duration and at > tr.duration - 2:
+            at = 0.0
+        self._startAt, self._loadAt = at, time.monotonic()
+        yt = isinstance(tr, ytm.YtTrack)
+        self._waiting = None
+        if yt and self.fetch.have(tr.vid):
+            self._start_audio(tr, at)
+        elif yt:
+            self._waiting = (tr.vid, at)
+            self.fetch.want([tr.vid], retry=True)
+            self.mpv.cmd("stop")
+            self.spec.clear()
+            self._wave = []
+            self.waveChanged.emit()
+            self._slow.start()
+        elif tr.start or tr.end or at:
+            opts = f"start={tr.start + at:.3f}" + (f",end={tr.end:.3f}" if tr.end else "")
+            self.mpv.cmd("loadfile", tr.path, "replace", -1, opts)
+        else:
+            self.mpv.cmd("loadfile", tr.path, "replace")
+        self.mpv.set("pause", paused)
+        if not yt:
+            self._wave_soon(gen, tr)
+
+        self._title = tr.title or os.path.basename(tr.path)
+        self._artist = tr.artist or tr.album_artist
+        self._album = library.clean_album_title(tr.album)
+        self._meta = " · ".join(x for x in (tr.year, tr.fmt) if x)
+        self._duration = tr.duration   # у песен из .cue это уже длина самой песни
+
+        self.lyrics, self.vocals = None, None
+        self._tapEnd()
+        self._lines, self._line, self._sung, self._synced = [], -1, 0, False
+        self._lyrState = "loading"
+
+        def show():                    # звук уже включён — надписи следующим кадром, вместе это рывок
+            if gen == self.gen:
+                self.trackChanged.emit()
+                self.lyricsChanged.emit()
+                self.lineChanged.emit()
+        QTimer.singleShot(9, self, show)
+
+        def dress():                   # фон и инструменты — следующим кадром
+            if gen != self.gen:
+                return
+            data = self.analyzer.cached(tr)
+            try:
+                mode, backdrop = self.index.instr_mode(idx), self.index.instr_backdrop(idx)
+            except Exception:
+                mode, backdrop = "band", ""
+            self.scene.set(data, "mc" if mode == "mc" else "band", backdrop)
+            self.scene.fx = {}
+            self._set_instr(data)
+            self._sceneKind = self._kind()
+            self._sceneOn = self._sceneKind not in self._scenesOff
+            self._set("hasScene", self._scene_on())
+            self.viewChanged.emit()
+        QTimer.singleShot(45, self, dress)
+        self._plan()
+        QTimer.singleShot(70, self, lambda: gen == self.gen and self.queueChanged.emit())     # не в том же кадре, что нажатие
+
+        online_l = self.cfg.get("lyrics_online", True)
+        near = [self.order[(self.opos + k) % len(self.order)] for k in (1, 2, -1)]
+        with self._coverLock:
+            ready = self._coverMem.get(self._cover_key(idx))
+        if ready:
+            QTimer.singleShot(27, self, lambda: self._on_cover(gen, ready))            # готова — сменить почти сразу
+
+        def rest():                    # чуть позже нажатия: иначе потоки отбирают время у первого кадра — видно рывок
+            if gen == self.gen:
+                threading.Thread(target=self._fetch_cover, args=(gen, None if ready else idx, near), daemon=True).start()
+                threading.Thread(target=self._fetch_lyrics, args=(gen, tr, online_l), daemon=True).start()
+        QTimer.singleShot(60, rest)
+
+    # ---------------- волна песни ----------------
+    # ---------------- загрузка ----------------
+    def _start_audio(self, tr, at):
+        tr.path = str(ytm.audio_file(tr.vid))          # мог появиться файл получше
+        tr.ext, tr.bitrate = ytm.sound_of(tr)
+        if at:
+            self.mpv.cmd("loadfile", tr.path, "replace", -1, f"start={at:.3f}")
+        else:
+            self.mpv.cmd("loadfile", tr.path, "replace")
+        self._loadAt = time.monotonic()
+        self._fails = 0
+        ytm.touch(tr.vid)
+        self._wave_soon(self.gen, tr)
+        tr.played = time.time()
+        self.yt_played += 1
+        QTimer.singleShot(110, self, self.libraryChanged.emit)
+
+    def _on_audio(self, vid, rate):
+        i = self.index.path_idx.get("yt:" + vid)
+        if i is not None and rate and i != self.cur_idx():
+            self.tracks[i].bitrate = rate
+        if not self._waiting and i is not None and i == self.cur_idx():
+            self._better(self.tracks[i])
+        if not self._waiting or self._waiting[0] != vid:
+            return
+        at, self._waiting = self._waiting[1], None
+        tr = self.tracks[self.cur_idx()]
+        tr.bitrate = rate or tr.bitrate
+        self._start_audio(tr, at)
+        self._meta = " · ".join(x for x in (tr.year, tr.fmt) if x)
+        self.trackChanged.emit()
+        if self._toast == T("загружаю…"):
+            self.showToast("")
+
+    def _better(self, tr):
+        """Играющая докачалась в звуке Premium — перейти на него с того же места."""
+        f, at = str(ytm.audio_file(tr.vid)), self.rel_pos()
+        if f == tr.path or self._ended or (tr.duration and at > tr.duration - 15):
+            return
+        tr.path = f
+        tr.ext, tr.bitrate = ytm.sound_of(tr)
+        self.mpv.cmd("loadfile", f, "replace", -1, f"start={at + 0.05:.3f}")
+        self._loadAt = time.monotonic()
+        self._meta = " · ".join(x for x in (tr.year, tr.fmt) if x)
+        self.trackChanged.emit()
+
+    def _on_audio_fail(self, vid, why):
+        """Играющая не загрузилась: сказать почему и взять следующую; нет сети или три подряд — остановиться."""
+        if not self._waiting or self._waiting[0] != vid:
+            return
+        name = self.tracks[self.cur_idx()].title
+        self._fails += 1
+        if why == T("нет сети") or self._fails >= 3 or not (self.opos + 1 < len(self.order) or self.repeat_all):
+            self.mpv.set("pause", True)
+            self.showToast(T("{0}: {1}. ▶ — попробовать снова").format(name, why))
+            return
+        self.showToast(T("{0}: {1} — играю следующую").format(name, why))
+        self.play_at(self.opos + 1, paused=self._paused)
+
+    # ---------------- радио ----------------
+    def play_radio(self, i: int, on_air=False):
+        """Песня, а за ней — похожие, как в YT Music. on_air: если она уже играет — не начинать сначала, сменить только очередь."""
+        if on_air and i == self.cur_idx() and not self._ended:
+            keep = [x for x, m in self.upcoming() if m and x != i]
+            self._base, self._listed = [], [i]
+            self.order, self.mine, self.opos = [i] + keep, [False] + [True] * len(keep), 0
+            self.repeat_all, self.auto = self._repKeep, set()
+            self.radio, self._radioFor = True, ""
+            self._set_moods([], "")
+            self.mpv.set("pause", False)
+            self.queueChanged.emit()
+            self._more(now=True)
+            self._plan()
+            return
+        self.play_list([i], 0)
+        self.radio = True
+        QTimer.singleShot(90, self, self._more)
+
+    autoplay = Property(bool, lambda self: bool(self.cfg.get("autoplay", True)), notify=viewChanged)
+    autoCan = Property(bool, lambda self: 0 <= self.opos < len(self.order) and isinstance(self.tracks[self.cur_idx()], ytm.YtTrack), notify=trackChanged)
+
+    @Slot()
+    def toggleAutoplay(self):
+        """Выключили — похожие из очереди убрать; включили — сразу попросить."""
+        on = not self.autoplay
+        self.cfg["autoplay"] = on
+        self._save({"autoplay": on})
+        self.radio, self._radioFor = on, ""
+        self.viewChanged.emit()
+        if self.opos >= 0:
+            self._set_upcoming(self.upcoming() if on else [(i, m) for i, m in self.upcoming() if m or i not in self.auto])
+
+    repeatMode = Property(int, lambda self: 2 if self.repeat_one else 1 if self.repeat_all else 0, notify=queueChanged)
+
+    @Slot()
+    def cycleRepeat(self):
+        """Кнопка повтора: выключен → весь список → одна песня → выключен."""
+        k = (self.repeatMode + 1) % 3
+        self.repeat_one, self.repeat_all = k == 2, k == 1
+        self._repKeep = k == 1
+        self._radioFor = ""
+        if self.opos >= 0:
+            self._plan()                       # выключили — снова подбирать похожие
+        self.queueChanged.emit()
+        self.showToast((T("повтор выключен"), T("повторять всё по кругу"), T("повторять эту песню"))[k])
+
+    moodsChanged = Signal()
+    moods = Property("QVariantList", lambda self: self._moods, notify=moodsChanged)
+    mood = Property(str, lambda self: self._mood, notify=moodsChanged)
+
+    _moodGen = -1                              # для какой песни настроения уже пришли
+
+    def _set_moods(self, names, mood):
+        if (names, mood) != (self._moods, self._mood):
+            self._moods, self._mood = names, mood
+            self.moodsChanged.emit()
+
+    @Slot(str)
+    def setMood(self, name):
+        """«Редкие треки», «Популярное»… — похожие, что уже стоят в очереди, заменить такими. Ещё раз — обычные."""
+        if self.opos < 0 or not self.autoplay:
+            return
+        self._set_moods(self._moods, "" if name == self._mood else name)
+        self._mine_only()
+        self.radio, self._radioFor = True, ""
+        self._more(now=True)
+
+    def _mine_only(self):
+        """Убрать из очереди всё, что подобрано само."""
+        self.radio = False                     # _set_upcoming иначе сам попросит похожих
+        self._set_upcoming([(i, m) for i, m in self.upcoming() if m or i not in self.auto])
+
+    def _more(self, now=False):
+        if not self.radio or self.repeat_all or (len(self.order) - self.opos > 5 and not now):
+            return
+        tr = self.tracks[self.order[-1]]
+        if not self.index.is_yt(self.order[-1]):
+            return
+        if self._radioFor == tr.vid:
+            return
+        self._radioFor = tr.vid
+        n, mood = self.order[0], self._mood
+
+        def go():
+            try:
+                got = ytm.radio(tr.vid, mood) if mood else ytm.radio(tr.vid)
+            except Exception as e:  # noqa: BLE001
+                print("nota: youtube: радио:", str(e)[:200])
+                got = None
+            if mood == self._mood:             # пока ждали, попросили других
+                self._radioReady.emit(n, got)
+        threading.Thread(target=go, daemon=True).start()
+
+    def _on_radio(self, first, got):
+        if not self.radio or not self.order or self.order[0] != first:
+            return                             # уже включили другое
+        if got is None:                        # не вышло — попросить снова со следующей песней
+            self._radioFor = ""
+            return
+        names = [x[0] for x in ytm.RADIO_MOODS.get(self._radioFor, [])][:14]
+        if names:
+            self._moodGen = self.gen
+            self._set_moods(names, self._mood if self._mood in names else "")
+        key = lambda t: (t.group_artist.casefold(), re.sub(r"[(\[].*", "", t.title.casefold()).strip())
+        seen = {key(self.tracks[i]) for i in self.order}
+        fresh = []
+        for t in got:
+            if key(t) not in seen and t.vid not in self.hated:
+                seen.add(key(t))
+                fresh.append(t)
+        if fresh:
+            new = self.index.add_files(fresh)
+            self.auto.update(new)
+            self._set_upcoming(self.upcoming() + [(i, False) for i in new])
+            if self._ended:                    # альбом успел доиграть раньше, чем пришли похожие
+                self.play_at(self.opos + 1)
+
+    def _wave_soon(self, gen, tr):
+        """Через пару кадров после нажатия: всё сразу не влезало в один кадр — был рывок."""
+        self.spec.clear()
+        QTimer.singleShot(60, self, lambda: gen == self.gen and self._load_wave(gen, tr))
+
+    def _load_wave(self, gen, tr):
+        """Звук для спектра всё равно раскодируется — из него же и волна; потом она берётся из кэша."""
+        try:
+            stamp = os.stat(tr.path).st_mtime_ns
+        except OSError:
+            stamp = 0
+        f = WAVE_DIR / (hashlib.sha1(f"{tr.uid}|{stamp}|{tr.start:.2f}|{tr.end:.2f}".encode()).hexdigest() + ".json")
+        try:
+            wave = json.loads(f.read_text())
+        except Exception:
+            wave = []
+        self._wave = wave
+        self.waveChanged.emit()
+
+        def done(pcm):
+            peaks = wave_peaks(pcm)
+            if not peaks:
+                return
+            try:
+                WAVE_DIR.mkdir(parents=True, exist_ok=True)
+                tmp = f.with_suffix(f".{gen}.tmp")
+                tmp.write_text(json.dumps(peaks))
+                tmp.replace(f)
+            except OSError:
+                pass
+            self._waveReady.emit(gen, peaks)
+        self.spec.load(tr.path, tr.start, tr.end, None if wave else done)
+
+    def _on_wave(self, gen, peaks):
+        if gen == self.gen:
+            self._wave = peaks
+            self.waveChanged.emit()
+
+    # ---------------- обложка ----------------
+    COVER_PX = 1600
+
+    def _cover_key(self, idx):
+        """Ключ готовой обложки: альбом + когда менялись файл песни и папка."""
+        tr = self.tracks[idx]
+        if isinstance(tr, ytm.YtTrack):
+            return hashlib.sha1((tr.cover or tr.uid).encode()).hexdigest()
+        stamp = []
+        for f in (tr.path, os.path.dirname(tr.path)):
+            try:
+                stamp.append(os.stat(f).st_mtime_ns)
+            except OSError:
+                stamp.append(0)
+        return hashlib.sha1(f"{self.index.album_of(idx)}|{tr.path}|{stamp}".encode()).hexdigest()
+
+    def _make_cover(self, idx):
+        """(байты, цвет, фон, картинка) — всё в фоновом потоке: бывают обложки 7300×7300 на 130 МБ.
+        Такие один раз ужимаются до COVER_PX и лежат в кэше."""
+        key = self._cover_key(idx)
+        with self._coverLock:
+            if key in self._coverMem:
+                self._coverMem[key] = got = self._coverMem.pop(key)       # свежая — в конец
+                return got
+        from PIL import Image
+        data = accent = back = None
+        img = QImage()
+        small = COVER_DIR / (key + ".jpg")
+        try:
+            data = small.read_bytes() if small.exists() else self.index.cover_for_track(idx)
+        except Exception:
+            pass
+        if data:
+            try:
+                pic = Image.open(io.BytesIO(data))
+                if max(pic.size) > self.COVER_PX or len(data) > 4_000_000:
+                    pic.draft("RGB", (self.COVER_PX, self.COVER_PX))
+                    pic.load()
+                    pic.thumbnail((self.COVER_PX, self.COVER_PX), Image.LANCZOS, reducing_gap=2.0)
+                    if pic.mode != "RGB":
+                        rgba = pic.convert("RGBA")
+                        pic = Image.new("RGB", pic.size, (12, 12, 18))
+                        pic.paste(rgba, mask=rgba.getchannel("A"))
+                    buf = io.BytesIO()
+                    pic.save(buf, "JPEG", quality=93, subsampling=0)
+                    data = buf.getvalue()
+                    try:
+                        COVER_DIR.mkdir(parents=True, exist_ok=True)
+                        tmp = small.with_suffix(f".{threading.get_ident()}.tmp")
+                        tmp.write_bytes(data)
+                        tmp.replace(small)
+                    except OSError:
+                        pass
+                accent = cover_accent(pic)
+                back = cover_backdrop(pic, accent)
+            except Exception:
+                if accent is None:
+                    data = None
+        if data:
+            img.loadFromData(data)
+            img = img.convertToFormat(QImage.Format_RGB32 if not img.hasAlphaChannel() else QImage.Format_ARGB32_Premultiplied)
+        got = (data, accent, back, img)
+        if data:
+            with self._coverLock:
+                self._coverMem[key] = got
+                while len(self._coverMem) > 6:
+                    self._coverMem.pop(next(iter(self._coverMem)))
+        return got
+
+    def _fetch_cover(self, gen, idx, near=()):
+        if idx is not None:
+            try:
+                got = self._make_cover(idx)
+            except Exception:
+                got = (None, None, None, QImage())
+            self._coverReady.emit(gen, got)
+        for i in near:                    # следующая и прошлая — заранее, чтобы менялись сразу
+            if gen != self.gen:
+                return
+            try:
+                self._make_cover(i)
+            except Exception:
+                pass
+
+    def _on_cover(self, gen, res):
+        if gen != self.gen:
+            return
+        data, accent, back, img = res
+        key = hashlib.sha1(data).hexdigest()[:20] if data and not img.isNull() else ""      # та же картинка — тот же адрес, без перехода
+        if key:
+            self.covers.put(key, img)
+        self._coverUrl = "image://cover/" + key if key else ""
+        self.covers.back = back or QImage()
+        self._backUrl = "image://cover/back" + hashlib.sha1(data).hexdigest()[:16] if back else ""   # та же обложка — тот же фон
+        accent = accent or "#5a6a8a"
+        self._own = (accent, mix("#0c0c12", accent, 0.16), self._backUrl)
+        self._dress()
+        if self.cur_idx() is not None:
+            self.coverData.emit(self.cur_idx(), data)
+
+    def _dress(self):
+        """Цвета окна: свои, если выбраны, иначе от обложки."""
+        a, b, back = self._own
+        self._accent = self._look["accent"] or a
+        self._bg = self._look["bg"] or (mix("#0c0c12", self._accent, 0.16) if self._look["accent"] else b)
+        self._backUrl = "" if self._look["bg"] else back
+        self.scene.accent = self._accent
+        self.coverChanged.emit()
+
+    ownAccent = Property(bool, lambda self: bool(self._look["accent"]), notify=coverChanged)
+    ownBg = Property(bool, lambda self: bool(self._look["bg"]), notify=coverChanged)
+    round = Property(float, lambda self: self._look["corner"], notify=lookChanged)      # на неё умножены все скругления
+    look = Property("QVariantMap", lambda self: dict(self._look), notify=lookChanged)
+    fonts = Property("QStringList", lambda self: look_fonts(), constant=True)
+
+    clip = Property(QObject, lambda self: self._clip, constant=True)
+
+    def swap(self, idx):
+        """Играющую заменить другой записью той же песни (клип ↔ песня) с того же места."""
+        at, n = self.place(), self.tracks[idx].duration
+        self.order[self.opos] = idx
+        self._radioFor = ""               # похожие, если их ещё не дождались, попросить заново
+        self.play_at(self.opos, at=0.0 if n and at > n - 5 else at, paused=self._paused)
+
+    @Slot("QVariantMap")
+    def setLooks(self, new):
+        """Сразу несколько настроек вида; чужое и испорченное пропускается."""
+        got = {k: v for k, x in dict(new).items() if (v := look_value(k, x)) is not None and v != self._look[k]}
+        if not got:
+            return
+        self._look.update(got)
+        self._lookTimer.start()
+        self.lookChanged.emit()
+        if "accent" in got or "bg" in got:
+            self._dress()
+
+    @Slot(str, "QVariant")
+    def setLook(self, key, val):
+        self.setLooks({key: val})
+
+    @Slot()
+    def resetLook(self):
+        self.setLooks(LOOK)
+
+    # ---------------- текст ----------------
+    def _fetch_lyrics(self, gen, tr, online):
+        try:
+            res = lyr.find(tr.uid, tr.artist or tr.album_artist, tr.title, tr.album, tr.duration, online)
+        except Exception:
+            res = None
+        self._lyricsReady.emit(gen, res)
+
+    def _on_lyrics(self, gen, res):
+        if gen != self.gen:
+            return
+        if self._tap:
+            return                 # идёт разметка руками — текст под рукой не менять
+        self.lyrics = res
+        if res is None:
+            self._lyrState, self._lines = "none", []
+        elif res.instrumental or not res.lines:
+            self._lyrState, self._lines = "instrumental", []
+        else:
+            self._lyrState = "ok"
+            self._synced = res.synced
+            self._lines = [t or "♪" for _, t in res.lines]
+            if res.source == "heard":
+                self.showToast(T("слова на слух — могут быть ошибки"))
+            if not res.tag and (not res.synced or res.source == "auto" or self._page == "zen"):
+                self._auto_sync(gen)
+        self._line = -1
+        self.lyricsChanged.emit()
+
+    def _auto_sync(self, gen):
+        """Текст ещё не сверен с голосом → в фоне tools/align.sh, потом текст перечитывается."""
+        if not self.cfg.get("auto_sync", True) or self.opos < 0 or not LYRSYNC.exists():
+            return
+        tr = self.tracks[self.order[self.opos]]
+        if tr.uid in self._syncTried or isinstance(tr, ytm.YtTrack):       # голос разбирают только у своих файлов
+            return
+        self._syncTried.add(tr.uid)
+        had = self.lyrics.synced
+        self._stop_sync()
+        if not had:
+            self._toast = T("текст без времени строк — ищу его в голосе (~30 с)…")
+            self.statusChanged.emit()
+
+        def work():
+            try:
+                proc = subprocess.Popen([str(LYRSYNC), "files", tr.uid], stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL, start_new_session=True)
+                self._syncProc = proc
+                proc.wait(timeout=900)
+            except Exception:
+                return
+            finally:
+                if self._syncProc is not None and self._syncProc.poll() is not None:
+                    self._syncProc = None
+            if gen != self.gen:
+                return
+            try:
+                res = lyr.find(tr.uid, tr.artist or tr.album_artist, tr.title, tr.album, tr.duration, False)
+            except Exception:
+                return
+            if res is not None and res.tag:
+                self._lyricsReady.emit(gen, res)
+                if res.tag == "low" and not res.synced:
+                    self._toastLater.emit(gen, T("голос не разобрать — текст без подсветки (T — отметить строки самому)"))
+                elif res.tag == "shift":
+                    self._toastLater.emit(gen, T("время текста было сдвинуто — поправил по голосу"))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _stop_sync(self):
+        p = self._syncProc
+        if p is not None and p.poll() is None:
+            try:
+                os.killpg(p.pid, signal.SIGTERM)
+            except Exception:
+                pass
+        self._syncProc = None
+
+    # ---------------- разбор (Demucs) ----------------
+    def _set_instr(self, data):
+        info = musicinfo.describe(data)
+        self.vocals = musicinfo.vocals_env(data)
+        self._bpm = info.get("bpm", 0.0)
+        self._phase = info.get("phase", 0.0)
+        self._keyName = info.get("key", "")
+        self.infoChanged.emit()
+
+    def _on_instr(self, uid):
+        if not self.order or self.opos < 0:
+            return
+        tr = self.tracks[self.order[self.opos]]
+        if tr.uid == uid:
+            data = self.analyzer.cached(tr)
+            self.scene.set(data)
+            self._set_instr(data)
+
+    # ---------------- mpv ----------------
+    def _mpv_event(self, msg):
+        ev = msg.get("event")
+        if ev == "end-file" and msg.get("reason") in ("eof", "error"):
+            if self.repeat_one and self.order and msg.get("reason") == "eof":
+                self.play_at(self.opos)
+            elif self.opos + 1 < len(self.order) or self.repeat_all:
+                self.play_at(self.opos + 1)
+            else:
+                self._finish()
+        elif ev == "property-change":
+            n = msg["name"]
+            if n == "pause":
+                self._set("paused", bool(msg.get("data")))
+                self.pausedChanged.emit()
+            elif n == "volume" and msg.get("data") is not None:
+                self._volume = float(msg["data"])
+                self.volumeChanged.emit()
+            elif n == "duration" and msg.get("data") and not self._duration and not self._waiting:
+                self._duration = float(msg["data"])
+                if self.index.is_yt(self.cur_idx()):          # на главной YouTube длины не пишут
+                    self.tracks[self.cur_idx()].duration = self._duration
+                    self.trackChanged.emit()
+
+    def _finish(self):
+        """Доиграли последнюю песню: пауза, полоса полная, надпись «Альбом закончился»; ▶ — сначала."""
+        albums = {(self.tracks[i].album, self.tracks[i].album_artist or self.tracks[i].artist) for i in self.order}
+        self._endText = T("Альбом закончился") if len(albums) == 1 and len(self.order) > 1 else \
+            (T("Песня закончилась") if len(self.order) == 1 else T("Список закончился"))
+        self.mpv.set("pause", True)
+        self._paused = True
+        self._set("ended", True)
+        self.pausedChanged.emit()
+
+    _ends = (None, None, {})
+
+    def _line_end(self, i) -> tuple[float, float]:
+        """(когда загорается последнее слово строки, когда её сменяет следующая).
+
+        Следующая въезжает на LEAD раньше голоса — и съедала последнее слово: оно не успевало загореться.
+        Ждём его 0,25 с, но не дольше чем до самого голоса; слово, которое поют встык, загорается чуть раньше."""
+        ly = self.lyrics
+        if self._ends[0] is not ly or self._ends[1] is not self.vocals:
+            self._ends = (ly, self.vocals, {})
+        got = self._ends[2].get(i)
+        if got:
+            return got
+        t0, text = ly.lines[i]
+        t1 = next((t for t, _ in ly.lines[i + 1:] if t is not None), None)
+        if t0 is None or t1 is None or not text:
+            got = (1e9, 0.0)
+        else:
+            row = ly.chars[i] if ly.chars else None
+            if row:
+                a = len(text.rstrip()) - len(text.split()[-1])
+                lit = row[min(a, len(row) - 1)] / 100 - 0.04
+            else:
+                lit = next((t1 - k / 20 for k in range(40, 0, -1) if t1 - k / 20 > t0 and musicinfo.karaoke(text, self.vocals, t0, t1, t1 - k / 20) >= 1), t1)
+            lit = max(t0, min(lit, t1 - 0.3))
+            got = (lit, max(t1 - LEAD, lit + 0.25))
+        self._ends[2][i] = got
+        return got
+
+    def rel_pos(self) -> float:
+        """Позиция внутри песни (у песен из .cue mpv считает от начала большого файла)."""
+        if not self.order or self.opos < 0:
+            return 0.0
+        tr = self.tracks[self.order[self.opos]]
+        return max(self.mpv.position() - tr.start, 0.0)
+
+    # ---------------- кадр ----------------
+    _calmKey, _calmAt, _calmLast = None, 0.0, 0.0
+    window = None                  # главное окно: не видно — не рисовать
+
+    def _calm(self) -> bool:
+        """Можно ли пропустить этот кадр. Каждый кадр нужен только в zen; в библиотеке движется одна полоска — хватит 20 раз
+        в секунду, на паузе — 4, а когда окна не видно — 2."""
+        now = time.monotonic()
+        hidden = self.window is not None and not self.window.isExposed()
+        if self._page == "zen" and not hidden:
+            return False
+        key = (self._page, self.opos, self._view, self._duration, self._ended, self._paused and self.rel_pos())
+        if key != self._calmKey:
+            self._calmKey, self._calmAt = key, now
+            self._calmLast = now
+            return False
+        if hidden:
+            gap = 0.5
+        elif self._paused and now - self._calmAt >= 1.5:      # раньше — спектр ещё опадает
+            gap = 0.25
+        else:
+            gap = 0.045
+        if now - self._calmLast < gap:
+            return True
+        self._calmLast = now
+        return False
+
+    def _frame(self):
+        if self.opos < 0:
+            return
+        if self._calm():
+            return
+        if self._ended:
+            self._position = self._duration
+            self._upNext, self._upNextLevel = "", 0.0
+            if self.spec_item is not None:
+                self.spec_item.set_levels(self.spec.update(0, 48, False)[:0])
+            if self.soft_item is not None:
+                self.soft_item.feed(self.spec.levels, 0.016)
+            self.tick.emit()
+            return
+        pos = self.rel_pos()
+        tr = self.tracks[self.order[self.opos]]
+        playing = not self._paused
+        self._position = pos
+        # строка текста и караоке
+        if self.lyrics and self._synced and not self._tap:
+            off = self._offset()
+            lpos = pos + off
+            i = self.lyrics.index_at(lpos + LEAD)
+            while i > 0 and self._letters and lpos < self._line_end(i - 1)[1]:
+                i -= 1                     # последнее слово прошлой строки ещё не загорелось
+            if i != self._line:
+                self._line = i
+                self._sung = 0
+                self.lineChanged.emit()
+            if 0 <= i < len(self.lyrics.lines):
+                t0 = self.lyrics.lines[i][0]
+                t1 = next((t for t, _ in self.lyrics.lines[i + 1:] if t is not None), self._duration or t0 + 8)
+                text = self.lyrics.lines[i][1]
+                row = self.lyrics.chars[i] if self.lyrics.chars else None
+                if not self._letters:
+                    sung = len(text)
+                elif row:              # настоящее время каждой буквы
+                    sung = min(bisect.bisect_right(row, lpos * 100 + 4), len(text))
+                else:
+                    k = musicinfo.karaoke(text, self.vocals, t0, t1, lpos)
+                    sung = len(text) if k >= 1 else int(k * len(text))
+                if self._letters and sung < len(text) and lpos >= self._line_end(i)[0]:
+                    sung = len(text)
+                if sung != self._sung:
+                    self._sung = sung
+                    self.lineChanged.emit()
+        # «дальше ▸ …» за 12 с до конца
+        dur = self._duration
+        up, lvl = "", 0.0
+        if dur and dur - pos <= 12 and not self.repeat_one and (self.opos + 1 < len(self.order) or self.repeat_all):
+            nx = self.tracks[self.order[(self.opos + 1) % len(self.order)]]
+            up, lvl = f"{nx.title} — {nx.artist or nx.album_artist}", min((12 - (dur - pos)) / 1.5, 1.0)
+        self._upNext, self._upNextLevel = up, lvl
+        # визуализатор: спектр полосами + своё время
+        if self._view == "viz":
+            lv = self.spec.update(pos + tr.start, 48, playing)
+            now = time.monotonic()
+            dt, self._vizLast = min(now - self._vizLast, 0.1), now
+            if len(lv) == 48:
+                # плавно (~0,3 с), без скачков каждый кадр, и чуть слабее — юзер: «дёрганые, бешеные»
+                k = 1.0 - math.exp(-dt / 0.3)
+                tb = lv.reshape(16, 3).mean(axis=1) * 0.8
+                self._vizSm = self._vizSm + (tb - self._vizSm) * k
+                self._vizBands = [float(x) for x in self._vizSm]
+                tgt = (float(lv[:6].mean()) * 0.8, float(lv[12:30].mean()) * 0.8, float(lv[30:].mean()) * 0.8)
+                self._vizBass += (tgt[0] - self._vizBass) * k
+                self._vizMid += (tgt[1] - self._vizMid) * k
+                self._vizTreb += (tgt[2] - self._vizTreb) * k
+            self._vizTime += dt * ((0.2 + 0.7 * self._vizBass) if playing else 0.06)   # спокойнее (юзер: «бешеное»)
+        # спектр (и громкость для огня без разбора)
+        spec_on = self._view == "spectrum" or (self._view == "scene" and not self._hasScene) or \
+            (self.scene.backdrop == "fire" and self._sceneOn)
+        if spec_on:
+            lv = self.spec.update(pos + tr.start, 48, playing)
+            self.scene.fx["ext_loud"] = float(lv.mean()) if len(lv) else 0.0
+            self.scene.fx["ext_bass"] = float(lv[:6].mean()) if len(lv) else 0.0
+            if self.spec_item is not None:
+                self.spec_item.set_levels(lv if (self._view == "spectrum" or not self._hasScene) and self._view not in ("off", "viz", "wave")
+                                          else lv[:0])
+        # волна сквозь обложку (zen): спектр ~30 раз в секунду, движение — каждый кадр; только когда видна
+        now = time.monotonic()
+        if self.soft_item is not None and self.soft_item.isVisible():
+            if not (spec_on or self._view == "viz") and now - self._last_soft_spec >= 1 / 32:
+                self._last_soft_spec = now
+                self.spec.update(pos + tr.start, 48, playing)
+            self.soft_item.feed(self.spec.levels if playing else self.spec.levels[:0], min(now - self._last_soft, 0.1))
+        self._last_soft = now
+        if (not spec_on or self._view in ("viz", "wave")) and self.spec_item is not None and len(self.spec_item.levels):
+            self.spec_item.set_levels(self.spec.levels[:0])   # спектр выключен — убрать столбики, а не оставить застывшими
+        # фон по жанру: ~30 кадров в секунду (рисует Python)
+        now = time.monotonic()
+        if self.scene_item is not None and now - self._last_scene >= 1 / 30:
+            self._last_scene = now
+            if not self.scene_item.isVisible():
+                pass                       # zen не на экране — фон не считать
+            elif self._view == "scene" and self._hasScene:
+                w = max(int(self.scene_item.width() / 8), 40)
+                h = max(int(self.scene_item.height() / 16), 12)
+                cv = ins.render(self.scene, pos, playing, w, h, self._bg)
+                self.scene_item.set_frame(canvas_image(cv) if cv is not None else None, self.scene.mode == "mc")
+            else:
+                self.scene_item.set_frame(None, False)
+        self.tick.emit()
+
+    def _set(self, name, value):
+        if getattr(self, "_" + name) != value:
+            setattr(self, "_" + name, value)
+            {"status": self.statusChanged, "paused": self.tick, "hasScene": self.viewChanged,
+             "ended": self.tick}[name].emit()
+
+    # ---------------- для QML ----------------
+    title = prop(str, "title", trackChanged)
+    artist = prop(str, "artist", trackChanged)
+    album = prop(str, "album", trackChanged)
+    meta = prop(str, "meta", trackChanged)
+    duration = prop(float, "duration", trackChanged)
+    coverUrl = prop(str, "coverUrl", coverChanged)
+    backUrl = prop(str, "backUrl", coverChanged)
+    wave = prop(list, "wave", waveChanged)
+    accent = prop(str, "accent", coverChanged)
+    bg = prop(str, "bg", coverChanged)
+    lines = prop(list, "lines", lyricsChanged)
+    synced = prop(bool, "synced", lyricsChanged)
+    lyrState = prop(str, "lyrState", lyricsChanged)
+    letters = prop(bool, "letters", lyrModeChanged)
+    tap = prop(bool, "tap", lyrModeChanged)
+    line = prop(int, "line", lineChanged)
+    sung = prop(int, "sung", lineChanged)
+    position = prop(float, "position", tick)
+    paused = prop(bool, "paused", tick)
+    vizBands = prop(list, "vizBands", tick)
+    vizBass = prop(float, "vizBass", tick)
+    vizMid = prop(float, "vizMid", tick)
+    vizTreb = prop(float, "vizTreb", tick)
+    vizTime = prop(float, "vizTime", tick)
+    # основа: файл шейдера, или "" — тогда основа = обложка; фильтр: файл или ""
+    vizFile = Property(str, lambda self: "" if self._vizBase < 0 else "shaders/" + self.VIZ_BASE[self._vizBase]["file"],
+                       notify=viewChanged)
+    vizFilter = Property(str, lambda self: "" if self._vizFilt < 0 else "shaders/" + self.VIZ_FILT[self._vizFilt]["file"],
+                         notify=viewChanged)
+    vizFull = prop(bool, "vizFull", viewChanged)
+    ended = prop(bool, "ended", tick)
+    endText = prop(str, "endText", tick)
+    volume = prop(float, "volume", tick)
+    upNext = prop(str, "upNext", tick)
+    upNextLevel = prop(float, "upNextLevel", tick)
+    bpm = prop(float, "bpm", infoChanged)
+    phase = prop(float, "phase", infoChanged)
+    keyName = prop(str, "keyName", infoChanged)
+    view = prop(str, "view", viewChanged)
+    spin = Property(bool, lambda self: self._spinMode == 1, notify=viewChanged)      # крутится коробка
+    disc = Property(bool, lambda self: self._spinMode == 2, notify=viewChanged)      # вместо обложки — диск
+    discZen = prop(bool, "discZen", viewChanged)                                    # то же в обычном zen
+    waveKind = prop(int, "waveKind", viewChanged)
+    waveRnd = prop(list, "waveRnd", viewChanged)
+    hasScene = prop(bool, "hasScene", viewChanged)
+    sceneKind = prop(str, "sceneKind", viewChanged)      # фон этой песни: fire/winter/ambient/mc или ""
+    sceneOn = prop(bool, "sceneOn", viewChanged)
+    sceneName = Property(str, lambda self: SCENE_NAMES.get(self._sceneKind, ""), notify=viewChanged)
+    status = prop(str, "status", statusChanged)
+    page = prop(str, "page", pageChanged)
+
+    @Slot(str)
+    def setPage(self, p):
+        if p == "zen" and self.cur_idx() is None:
+            return
+        if p != self._page:
+            self._page = p
+            self.pageChanged.emit()
+            if p == "zen" and self.lyrics and self.lyrics.lines and not self.lyrics.tag:
+                self._auto_sync(self.gen)      # буквы и проверка времени — для песни, которую смотрят
+
+    @Slot()
+    def togglePage(self):
+        self.setPage("library" if self._page == "zen" else "zen")
+    toast = prop(str, "toast", statusChanged)
+
+    @Slot()
+    def togglePause(self):
+        if self._ended:   # конец альбома: ▶ — заново с первой песни
+            self.play_at(0)
+            return
+        if self._waiting and self._paused and self._fails:      # не загрузилось — ▶ пробует снова
+            self.play_at(self.opos, at=self._waiting[1])
+            return
+        self.mpv.cmd("cycle", "pause")
+
+    @Slot()
+    def next(self):
+        self.play_at(self.opos + 1)
+
+    @Slot()
+    def prev(self):
+        if self.rel_pos() > 3:
+            self.seekTo(0)
+        else:
+            self.play_at(self.opos - 1)
+
+    @Slot(float)
+    def seek(self, d):
+        self.seekTo(self.rel_pos() + d)
+
+    @Slot(float)
+    def seekTo(self, t):
+        if self.opos < 0:
+            return
+        tr = self.tracks[self.order[self.opos]]
+        t = min(max(t, 0), max(self._duration - 0.5, 0))
+        self.mpv.cmd("seek", t + tr.start, "absolute")
+        QTimer.singleShot(150, self.seeked.emit)
+
+    @Slot(int)
+    def seekLine(self, i):
+        """Клик по строке текста — перемотать на её начало."""
+        if self.opos < 0 or not (self.lyrics and self._synced):
+            return
+        if not 0 <= i < len(self.lyrics.lines):
+            return
+        t0 = self.lyrics.lines[i][0]
+        if t0 is None:
+            return
+        self.seekTo(t0 - self._offset())
+
+    @Slot(float)
+    def setVolume(self, v):
+        v = min(max(v, 0), 130)
+        self._volume = v
+        self.mpv.set("volume", v)
+        self.tick.emit()
+
+    def _offset(self) -> float:
+        tr = self.tracks[self.order[self.opos]]
+        return float((self.cfg.get("lyrics_offsets") or {}).get(self._off_key(tr.uid), 0.0))
+
+    def _off_key(self, uid) -> str:
+        """Время исправлено по голосу или руками — прежний ручной сдвиг [ ] к нему уже не относится."""
+        tag = self.lyrics.tag if self.lyrics else ""
+        return uid + {"ok": "|a", "shift": "|a", "manual": "|m"}.get(tag, "")
+
+    # ---------------- буквы / строка, разметка руками ----------------
+    @Slot()
+    def toggleLetters(self):
+        self._letters = not self._letters
+        self._sung = -1
+        self._save({"lyr_letters": self._letters})
+        self.lyrModeChanged.emit()
+        self.showToast(T("подсветка: буквы") if self._letters else T("подсветка: строка целиком"))
+
+    @Slot()
+    def tapStart(self):
+        """T: песня с начала, пробел (или ↓) — на начале каждой строки."""
+        if self._tap or self.opos < 0:
+            return
+        if not self.lyrics or not self.lyrics.lines:
+            self.showToast(T("у этой песни нет текста — отмечать нечего"))
+            return
+        self._stop_sync()
+        texts, _ = lyr.body(self.lyrics)
+        self._tap, self._tapTimes, self._ended = True, [], False
+        self._lines, self._synced, self._line, self._sung = texts, True, -1, 0
+        self.lyricsChanged.emit()
+        self.lineChanged.emit()
+        self.lyrModeChanged.emit()
+        self.seekTo(0)
+        self.mpv.set("pause", False)
+
+    @Slot()
+    def tapHit(self):
+        if not self._tap:
+            return
+        t = max(self.rel_pos() - TAP_LAG, 0.0)
+        if self._tapTimes and t < self._tapTimes[-1] + 0.05:
+            return
+        self._tapTimes.append(t)
+        self._line = len(self._tapTimes) - 1
+        self._sung = len(self._lines[self._line])
+        self.lineChanged.emit()
+        if len(self._tapTimes) == len(self._lines):
+            tr = self.tracks[self.order[self.opos]]
+            manual.save(tr.uid, self._lines, self._tapTimes)
+            self._tapEnd()
+            self._reload_lyrics()
+            self.showToast(T("готово, твоя разметка сохранена"))
+
+    @Slot()
+    def tapUndo(self):
+        """Backspace: убрать последнюю отметку и отмотать чуть раньше неё."""
+        if not self._tap:
+            return
+        t = self._tapTimes.pop() if self._tapTimes else 0.0
+        self._line = len(self._tapTimes) - 1
+        self._sung = len(self._lines[self._line]) if self._line >= 0 else 0
+        self.lineChanged.emit()
+        self.seekTo(max(t - 3, 0))
+
+    @Slot()
+    def tapCancel(self):
+        if self._tap:
+            self._tapEnd()
+            self._reload_lyrics()
+            self.showToast(T("разметка отменена, ничего не изменилось"))
+
+    @Slot()
+    def tapForget(self):
+        """Shift+T: убрать свою разметку этой песни."""
+        if self.opos < 0 or self._tap:
+            return
+        if manual.remove(self.tracks[self.order[self.opos]].uid):
+            self._reload_lyrics()
+            self.showToast(T("твоя разметка убрана"))
+        else:
+            self.showToast(T("своей разметки у этой песни нет"))
+
+    def _tapEnd(self):
+        if self._tap:
+            self._tap, self._tapTimes = False, []
+            self.lyrModeChanged.emit()
+
+    def _reload_lyrics(self):
+        tr = self.tracks[self.order[self.opos]]
+        threading.Thread(target=self._fetch_lyrics, args=(self.gen, tr, False), daemon=True).start()
+
+    @Slot(float)
+    def shiftLyrics(self, d):
+        """] — текст раньше, [ — позже, по 0,25 с; запоминается для этой песни."""
+        if self.opos < 0:
+            return
+        uid = self._off_key(self.tracks[self.order[self.opos]].uid)
+        offs = dict(self.cfg.get("lyrics_offsets") or {})
+        v = round(offs.get(uid, 0.0) + d, 2)
+        if abs(v) < 0.01:
+            offs.pop(uid, None)
+        else:
+            offs[uid] = v
+        self.cfg["lyrics_offsets"] = offs
+        self._save({"lyrics_offsets": offs})
+        self._toast = (T("текст раньше на {0:g} с").format(v) if v > 0 else T("текст позже на {0:g} с").format(-v)) if v else T("текст без сдвига")
+        self.statusChanged.emit()
+
+    def _kind(self) -> str:
+        if not ins.has_backdrop(self.scene):
+            return ""
+        return "mc" if self.scene.mode == "mc" else self.scene.backdrop
+
+    def _scene_on(self) -> bool:
+        return ins.has_backdrop(self.scene) and self._sceneOn
+
+    lang = Property(str, lambda self: i18n.LANG, constant=True)
+
+    @Slot(str)
+    def setLang(self, lang):
+        """Язык ноты: надписи читаются при запуске, поэтому нота открывается заново — на той же песне и секунде."""
+        if lang not in i18n.NAMES or lang == i18n.LANG:
+            return
+        self._save({"lang": lang})
+        i18n.again = True
+        os.environ["NOTA_PLAY"] = "0" if self._paused else "1"
+        from PySide6.QtCore import QCoreApplication
+        QCoreApplication.quit()
+
+    @Slot()
+    def toggleScene(self):
+        """F — фон этой песни (огонь, зимний лес, волны, Minecraft) вкл/выкл; запоминается для всех песен с таким фоном."""
+        k = self._sceneKind
+        if not k:
+            self._toast = T("у этой песни нет фона по жанру")
+            self.statusChanged.emit()
+            return
+        self._sceneOn = not self._sceneOn
+        off = [x for x in self._scenesOff if x != k] + ([] if self._sceneOn else [k])
+        self._scenesOff = off
+        self._hasScene = self._scene_on()
+        name = SCENE_NAMES[k]
+        self._toast = T("{0}: включён").format(name) if self._sceneOn else T("{0}: выключен").format(name)
+        self.viewChanged.emit()
+        self.statusChanged.emit()
+        self._save({"scenes_off": off})
+
+    # эффекты визуализатора: nota/qt/shaders/manifest.json (свои + переведённые из lostjared/shaders, MIT)
+    VIZ = json.loads((Path(__file__).with_name("shaders") / "manifest.json").read_text())
+    VIZ_BASE = [v for v in VIZ if v["kind"] == "own"]
+    VIZ_FILT = [v for v in VIZ if v["kind"] == "lj" and not v.get("strobe")]       # strobe — мигает цветом на весь фон
+
+    def _viz_random(self):
+        """Новая случайная комбинация: основа (свой эффект) + в ~1/3 случаев фильтр поверх."""
+        self._vizPrev = (self._vizBase, self._vizFilt)
+        # обложка как основа убрана: на светлых/минималистичных обложках выходил белый экран
+        base = random.choice([i for i in range(len(self.VIZ_BASE)) if i != self._vizBase] or [0])
+        filt = random.randrange(len(self.VIZ_FILT)) if self.VIZ_FILT and random.random() < 0.33 else -1
+        self._vizBase, self._vizFilt = base, filt
+
+    def viz_name(self) -> str:
+        b = T("обложка") if self._vizBase < 0 else self.VIZ_BASE[self._vizBase]["name"]
+        return self._viz_t(b) + (" + " + self._viz_t(self.VIZ_FILT[self._vizFilt]["name"]) if self._vizFilt >= 0 else "")
+
+    @staticmethod
+    def _viz_t(name):
+        """«узор: frac mir» — переводится только то, что до двоеточия."""
+        a, colon, b = name.partition(": ")
+        return T(a) + colon + b
+
+    @Slot(int)
+    def vizStep(self, d):
+        """V — новая случайная комбинация, Shift+V — предыдущая."""
+        if d < 0:
+            self._vizBase, self._vizFilt, self._vizPrev = *self._vizPrev, (self._vizBase, self._vizFilt)
+        else:
+            self._viz_random()
+        self._toast = self.viz_name()
+        self.viewChanged.emit()
+        self.statusChanged.emit()
+
+    @Slot()
+    def toggleVizFull(self):
+        self._vizFull = not self._vizFull
+        self._toast = T("только визуализатор (Tab — вернуть обложку и текст)") if self._vizFull else T("обложка и текст")
+        self.viewChanged.emit()
+        self.statusChanged.emit()
+        self._save({"qt_viz_full": self._vizFull})
+
+    @Slot(str)
+    def showToast(self, text):
+        self._toast = text
+        self.statusChanged.emit()
+
+    @staticmethod
+    def _new_wave(old):
+        """Случайная волна не того вида, что была: (вид, [частота холмов, разброс цвета, сдвиг, направление])."""
+        k = random.choice([i for i in range(len(WAVES)) if i != old])
+        return k, [random.uniform(0.7, 1.5), random.choice((-1, 1)) * random.uniform(0.5, 1.7),
+                   random.uniform(0, 100), random.choice((-1.0, 1.0))]
+
+    def _set_wave(self, k, rnd):
+        self._wavePrev = (self._waveKind, self._waveRnd)
+        self._waveKind, self._waveRnd = k, rnd
+        self.viewChanged.emit()
+
+    @Slot()
+    def toggleSpin(self):
+        """R по кругу: обложка стоит → крутится коробка → диск."""
+        self.setSpin((self._spinMode + 1) % 3)
+        self.showToast((T("обложка"), T("коробка"), T("диск"))[self._spinMode])
+
+    @Slot(bool)
+    def setDiscZen(self, on):
+        """Обычный zen: диск или обложка."""
+        self._discZen = on
+        self.viewChanged.emit()
+        self._save({"qt_disc_zen": on})
+
+    @Slot(int)
+    def setSpin(self, k):
+        self._spinMode = k % 3
+        self.viewChanged.emit()
+        self._save({"qt_spin": self._spinMode})
+
+    _swapLast = -1
+
+    @Slot(result=int)
+    def swapKind(self):
+        """Чем сменить обложку: случайно из десяти, но «свой» переход жанра выпадает в половине случаев.
+        Чужой два раза подряд не повторяется."""
+        own = self._genre_swap()
+        if own >= 0 and random.random() < SWAP_OWN:
+            k = own
+        else:
+            k = random.choice([x for x in range(10) if x not in (own, self._swapLast)])
+        self._swapLast = k
+        return k
+
+    def _genre_swap(self) -> int:
+        """Переход жанра: 5 огонь, 6 лёд, 7 кровь, 8 помехи, 9 кубики; −1 — своего нет (0–4 — волны)."""
+        i = self.cur_idx()
+        if i is None:
+            return -1
+        g = (self.tracks[i].genre or "").lower()
+        kind = self.index.instr_backdrop(i)
+        try:
+            if self.index.instr_mode(i) == "mc":
+                return 9
+        except Exception:
+            pass
+        if kind == "winter" or re.search(r"black metal|dsbm|depressive", g):
+            return 6
+        if re.search(r"death|grind|brutal|slam", g):
+            return 7
+        if kind == "fire" or re.search(r"metal|thrash|sludge|doom|hard rock|djent", g):
+            return 5
+        if re.search(r"idm|techno|electro|breakcore|breakbeat|drum ?(n|and|&) ?bass|acid|glitch|industrial", g):
+            return 8
+        return -1
+
+    @Slot(result=str)
+    def rearCover(self):
+        """Скан задней обложки из папки альбома (back.jpg, …-back.png, Scans/Back.jpg) — оборот крутящейся обложки."""
+        i = self.cur_idx()
+        if i is None:
+            return ""
+        if self.index.is_yt(i):
+            return ""
+        d = Path(self.tracks[i].path).parent
+        try:
+            dirs = [d] + [x for x in d.iterdir() if x.is_dir() and re.search(r"scan|cover|art|booklet", x.name, re.I)]
+            for x in dirs:
+                for f in sorted(x.iterdir()):
+                    if f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") and \
+                            re.search(r"(^|[^a-z])(back|rear)([^a-z]|$)", f.stem, re.I) and \
+                            not re.search(r"booklet|inlay|inside|tray", f.stem, re.I):
+                        z = QImageReader(str(f)).size()
+                        if z.height() > 0 and 0.7 < z.width() / z.height() < 2.3:      # узкая полоска или лента страниц — не оборот
+                            return f.as_uri()
+        except OSError:
+            pass
+        return ""
+
+    @Slot(result="QVariantMap")
+    def rearInfo(self):
+        """Оборот обложки, когда скана нет: альбом и его песни."""
+        i = self.cur_idx()
+        if i is None:
+            return {}
+        tr = self.tracks[i]
+        idxs = [k for k in (self.index.albums.get(self.index.album_of(i)) or [i]) if k < len(self.tracks)]
+        if i not in idxs:
+            idxs = [i]
+        at = idxs.index(i)
+        if len(idxs) > 40:                       # огромные сборники — кусок вокруг текущей
+            a = min(max(at - 20, 0), len(idxs) - 40)
+            shown = idxs[a:a + 40]
+        else:
+            shown = idxs
+        mmss = lambda d: f"{int(d) // 60}:{int(d) % 60:02d}"
+        total = int(sum(self.tracks[k].duration for k in idxs)) // 60
+        nos = [(self.tracks[k].disc_no, self.tracks[k].track_no) for k in idxs]
+        good = len(set(nos)) == len(nos) and all(n for _, n in nos)          # номера в тегах кривые — считаем сами
+        songs = [dict(no=str(self.tracks[k].track_no if good else idxs.index(k) + 1), title=self.tracks[k].title,
+                      time=mmss(self.tracks[k].duration), cur=k == i) for k in shown]
+        foot = " · ".join(x for x in (str(tr.year or "")[:4], T("{0} тр.").format(len(idxs)), T("{0} мин").format(total)) if x)
+        return dict(album=tr.album or tr.title, artist=tr.group_artist, songs=songs, foot=foot)
+
+    @Slot(int)
+    def setWave(self, k):
+        """Кнопки сверху: этот вид, характер — новый случайный."""
+        self._set_wave(k % len(WAVES), self._new_wave(-1)[1])
+
+    @Slot(int)
+    def waveStep(self, d):
+        """V — новая случайная волна, Shift+V — прошлая. Визуализатор не трогает."""
+        self._set_wave(*(self._wavePrev if d < 0 else self._new_wave(self._waveKind)))
+        self.showToast(T("волна: ") + WAVES[self._waveKind])
+
+    @Slot()
+    def cycleView(self):
+        now = "spectrum" if self._view == "scene" and not self._hasScene else self._view       # фона по жанру нет — показан спектр
+        self.setView(VIEWS[(VIEWS.index(now) + 1) % len(VIEWS)])
+        self._toast = VIEW_NAMES[self._view]
+        self.statusChanged.emit()
+
+    @Slot(str)
+    def setView(self, view):
+        if view not in VIEWS:
+            return
+        self._view = view
+        self.viewChanged.emit()
+        self._save({"qt_view": self._view})
+
+    def _save(self, upd: dict):
+        try:
+            d = json.loads(QT_CONFIG.read_text())
+        except Exception:
+            d = {}
+        d.update(upd)
+        QT_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        QT_CONFIG.write_text(json.dumps(d, ensure_ascii=False, indent=2))
+
+    def close(self):
+        ytm.LOADER.close()
+        self._stop_sync()
+        self._save({"volume": int(self._volume + 0.5), "look": self._look})
+        self.timer.stop()
+        self.mpv.stop()
+        self.analyzer.close(kill=True)

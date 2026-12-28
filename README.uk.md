@@ -1,0 +1,103 @@
+<p align="center"><a href="README.md">English</a> · <a href="README.uk.md">Українська</a> · <a href="README.ru.md">Русский</a></p>
+
+<div align="center">
+
+<img src="img/nota.svg" width="120" alt="nota">
+
+# nota
+
+**Плеєр для YouTube Music на Linux: слова горять по літерах, а кольори беруться з обкладинки**
+
+Це ШІ-слоп, вибачте 🙏<br><sub>код, картинки й відео зроблені разом із моїм другом Опусом 5.6</sub>
+
+![Linux](https://img.shields.io/badge/Linux-%D0%BF%D0%BB%D0%B5%D1%94%D1%80-1f2430?style=flat-square&logo=linux&logoColor=white) ![NixOS](https://img.shields.io/badge/NixOS-flake-1f2430?style=flat-square&logo=nixos&logoColor=white) ![Qt](https://img.shields.io/badge/Qt_Quick-6-1f2430?style=flat-square&logo=qt&logoColor=white) ![Python](https://img.shields.io/badge/Python-3-1f2430?style=flat-square&logo=python&logoColor=white) ![Сборка](https://img.shields.io/github/v/release/Menkar003/nota?style=flat-square&label=%D0%B7%D0%B1%D1%96%D1%80%D0%BA%D0%B0&color=ff3355)
+
+<img src="img/uk/slova.webp" width="900" alt="Слова пісні загоряються по літерах">
+
+</div>
+
+<p align="center"><a href="img/nota-uk.mp4"><img src="img/uk/video.webp" width="900" alt="Відео: що вміє нота"></a><br><b>Відео на 52 секунди</b>, зі звуком</p>
+
+## Що вміє
+
+| Що | Як це |
+|---|---|
+| 🎤 **Слова як у караоке** | загоряються по літерах разом із голосом; клік по рядку перемотує туди |
+| 🎨 **Колір з обкладинки** | кнопки, фон і слова підлаштовуються під кожну пісню |
+| 🌀 **Візуалізатор** | 29 сцен і 25 фільтрів, усі рухаються під музику |
+| 🎬 **Кліпи** | пісня або кліп, однією кнопкою |
+| 📻 **Схожі без кінця** | альбом закінчився, а музика ні; можна вибрати настрій |
+| 📚 **Твій YouTube Music** | головна, плейлисти, вподобання, бібліотека та історія після входу |
+| 🔎 **Пошук** | треки, відео та плейлисти, минулі запити під рукою |
+| 🌍 **Три мови** | українська, англійська, російська |
+| 🔄 **Оновлюється сама** | один клік, і грає та сама пісня з тієї ж секунди |
+
+## Який вигляд має
+
+<table>
+<tr>
+<td valign="top" width="50%"><img src="img/uk/glavnaya.webp" alt="Головна"><br><p align="center"><b>Головна</b></p></td>
+<td valign="top" width="50%"><img src="img/uk/ochered.webp" alt="Черга"><br><p align="center"><b>Черга</b> виїжджає збоку й нічого не закриває</p></td>
+</tr>
+<tr>
+<td valign="top"><img src="img/uk/albom.webp" alt="Альбом"><br><p align="center"><b>Альбом</b></p></td>
+<td valign="top"><img src="img/uk/poisk.webp" alt="Пошук"><br><p align="center"><b>Пошук</b> з карткою виконавця</p></td>
+</tr>
+<tr>
+<td valign="top"><img src="img/uk/volna.webp" alt="Хвиля"><br><p align="center"><b>Zen, «Хвиля»</b>: п'ять форм, обкладинка може крутитися диском</p></td>
+<td valign="top"><img src="img/uk/vizualizator.webp" alt="Візуалізатор"><br><p align="center"><b>Zen, візуалізатор</b></p></td>
+</tr>
+</table>
+
+### Під себе
+
+<div align="center"><img src="img/uk/vid.webp" width="820" alt="Вигляд"></div>
+
+Вісім готових тем в один клік або все своє: кольори, фон, шрифти, кути, розмір плиток і слів. Приклад поруч змінюється одразу.
+
+## Клавіші
+
+| Усюди | | У zen | |
+|---|---|---|---|
+| <kbd>Пробіл</kbd> | пауза | <kbd>I</kbd> | наступний вигляд |
+| <kbd>N</kbd> / <kbd>P</kbd> | наступна / попередня | <kbd>V</kbd> | інший ефект або хвиля |
+| <kbd>Z</kbd> | відкрити або закрити zen | <kbd>R</kbd> | диск замість обкладинки |
+| <kbd>E</kbd> | черга | <kbd>Tab</kbd> | лише візуалізатор |
+| <kbd>/</kbd> | пошук | <kbd>←</kbd> / <kbd>→</kbd> | перемотування на 5 секунд |
+| <kbd>?</kbd> | увесь список | <kbd>[</kbd> / <kbd>]</kbd> | зсунути слова раніше / пізніше |
+
+Працюють і в українській розкладці.
+
+## Як встановити
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Menkar003/nota/main/install.sh | bash
+```
+
+Для **Fedora, Ubuntu 22.04+, Debian 12+, Arch, openSUSE Tumbleweed** та схожих. Запускай без sudo: пароль він спитає сам, якщо бракує mpv чи ffmpeg. Один раз завантажить близько 350 МБ і складе все у свою теку. Видалити: `nota-ytm --remove`.
+
+Тут дві версії:
+
+| Версія | Що грає | Як встановити |
+|---|---|---|
+| **nota YouTube** (`nota-ytm`) | YouTube Music | команда вище; оновлюється сама |
+| **nota** (`nota-qt`) | YouTube Music і твої файли з музикою | та сама команда, але в кінці `bash -s -- files`; щоб оновити, запусти ще раз |
+
+**NixOS:** спробувати: `nix run github:Menkar003/nota`. Залишити назавжди: додай flake і модуль:
+
+```nix
+inputs.nota.url = "github:Menkar003/nota";
+# у modules (для home-manager: nota.homeModules.default):
+nota.nixosModules.default
+{ programs.nota-ytm.enable = true; }
+```
+
+Щоб бачити свої плейлисти й вподобання, увійди на music.youtube.com у браузері (найкраще Firefox), а потім натисни в ноті «Увійти в YouTube Music». Пароль нота не питає. Доступ до YouTube Music неофіційний: YouTube цього не схвалює і може обмежити акаунт.
+
+Windows і macOS поки не підтримуються.
+
+Частину ефектів візуалізатора взято з [lostjared/shaders](https://github.com/lostjared/shaders), автор Jared Bruni ([MIT](licenses/lostjared-shaders-MIT.txt)).
+
+---
+
+<p align="center">Неофіційний плеєр, не пов'язаний із YouTube та Google. Обкладинки, назви й тексти пісень належать їхнім правовласникам і показані лише для прикладу.</p>

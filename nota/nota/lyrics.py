@@ -1,0 +1,433 @@
+"""Тексты песен: из тегов файла, из .lrc рядом с файлом или с lrclib.net (бесплатно, без ключа).
+
+Синхронный текст (с временем строк) подсвечивается по ходу песни, обычный — прокручивается
+пропорционально прогрессу. Скачанное кэшируется в ~/.cache/nota/lyrics.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import mutagen
+
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "nota" / "lyrics"
+MISS_RETRY = 7 * 24 * 3600  # «не нашлось» переспрашиваем через неделю
+UA = "nota/0.4 (local terminal music player)"
+
+_TIME = re.compile(r"\[(\d+):(\d+(?:[.:]\d+)?)\]")
+
+
+@dataclass
+class Lyrics:
+    lines: list[tuple[float | None, str]] = field(default_factory=list)
+    synced: bool = False
+    source: str = ""
+    instrumental: bool = False
+    chars: list | None = None   # время каждой буквы (сотые секунды) по строкам lines; [] — у строки нет
+    tag: str = ""               # чем поставлено время: manual / ok / keep / shift / low (nota/align.py)
+
+    def index_at(self, pos: float) -> int:
+        """Номер текущей строки синхронного текста."""
+        idx = -1
+        for i, (t, _) in enumerate(self.lines):
+            if t is not None and t <= pos + 0.03:
+                idx = i
+            elif t is not None:
+                break
+        return idx
+
+
+def parse(text: str) -> tuple[list[tuple[float | None, str]], bool]:
+    lines, synced = [], False
+    for raw in text.replace("\r", "").split("\n"):
+        stamps = _TIME.findall(raw)
+        body = _TIME.sub("", raw).strip()
+        if stamps:
+            synced = True
+            for m, s in stamps:
+                lines.append((int(m) * 60 + float(s.replace(":", ".")), body))
+        elif re.match(r"^\[[a-z]+:.*\]$", raw.strip(), re.I):
+            continue  # [ar: …], [ti: …] — служебное
+        else:
+            lines.append((None, raw.strip()))
+    if synced:
+        lines = sorted((l for l in lines if l[0] is not None), key=lambda l: l[0])
+    else:
+        # убрать пустые строки в начале/конце
+        while lines and not lines[0][1]:
+            lines.pop(0)
+        while lines and not lines[-1][1]:
+            lines.pop()
+    return lines, synced
+
+
+_INSTR = re.compile(r"instrumental|инструментал|інструментал", re.I)
+_INSTR_LINE = re.compile(r"^\W*(instrumental|инструментал\w*|інструментал\w*)\W*$", re.I)
+
+
+def is_instrumental_name(*names: str) -> bool:
+    """«Песня (Instrumental)», альбом «… (Instrumental Version)» — у такой песни слов нет."""
+    return any(n and _INSTR.search(n) for n in names)
+
+
+def _instr_text(lines) -> bool:
+    """Текст, где кроме слова «Instrumental» только пометки в скобках ([I Dance of the fay] …)."""
+    body = [t for _, t in lines if t and t.strip()]
+    return (any(_INSTR_LINE.match(t) for t in body)
+            and all(_INSTR_LINE.match(t) or re.match(r"^[\[\(].*[\]\)]$", t.strip()) for t in body))
+
+
+def _make(text: str, source: str) -> Lyrics | None:
+    if not text or not text.strip():
+        return None
+    lines, synced = parse(text)
+    if not lines:
+        return None
+    if _instr_text(lines):
+        return Lyrics([], False, source, instrumental=True)
+    return Lyrics(lines, synced, source)
+
+
+def from_file(path: str) -> Lyrics | None:
+    # .lrc рядом: «Песня.flac» → «Песня.lrc»
+    lrc = os.path.splitext(path)[0] + ".lrc"
+    if os.path.exists(lrc):
+        try:
+            return _make(Path(lrc).read_text(errors="replace"), "файл .lrc")
+        except OSError:
+            pass
+    try:
+        f = mutagen.File(path)
+    except Exception:
+        return None
+    if f is None or f.tags is None:
+        return None
+    tags = f.tags
+    try:
+        keys = list(tags.keys())
+    except Exception:
+        return None
+    # ID3: синхронный SYLT, обычный USLT
+    for k in keys:
+        if str(k).startswith("SYLT"):
+            fr = tags[k]
+            try:
+                lines = [(ms / 1000, txt.strip()) for txt, ms in fr.text]
+                if lines:
+                    return Lyrics(lines, True, "теги")
+            except Exception:
+                pass
+    for k in keys:
+        if str(k).startswith("USLT"):
+            ly = _make(str(tags[k].text), "теги")
+            if ly:
+                return ly
+    for k in ("LYRICS", "lyrics", "UNSYNCEDLYRICS", "unsyncedlyrics", "SYNCEDLYRICS", "\xa9lyr"):
+        if k in keys:
+            v = tags[k]
+            ly = _make(str(v[0] if isinstance(v, list) else v), "теги")
+            if ly:
+                return ly
+    return None
+
+
+def _cache_file(path: str) -> Path:
+    return CACHE / (hashlib.sha1(path.encode()).hexdigest() + ".json")
+
+
+def from_cache(path: str) -> tuple[bool, Lyrics | None]:
+    """(есть ли запись в кэше, текст)."""
+    f = _cache_file(path)
+    try:
+        d = json.loads(f.read_text())
+    except Exception:
+        return False, None
+    if d.get("miss"):
+        return (time.time() - d.get("at", 0) < MISS_RETRY), None
+    m = d.get("match") or {}
+    if d.get("instrumental") or is_instrumental_name(m.get("track") or "", m.get("album") or ""):
+        return True, Lyrics([], False, "lrclib", instrumental=True)
+    ly = _make(d.get("synced") or d.get("plain") or "", "lrclib")
+    return True, ly
+
+
+net_error = False   # последняя попытка не дошла до lrclib (нет сети / долго отвечал)
+
+
+MIN_GAP = 0.0        # пауза между запросами (массовый поиск ставит ~1 с, чтобы сайт не злился)
+_gap_lock = threading.Lock()
+_last_req = 0.0
+
+
+def _get(url: str):
+    """lrclib бывает медленным: ждём до 20 с и пробуем второй раз; на 429 «слишком часто» — ждём и повторяем."""
+    global _last_req, MIN_GAP
+    last = None
+    tries = [12, 20]
+    k = 0
+    while k < len(tries):
+        if MIN_GAP:
+            with _gap_lock:
+                wait = _last_req + MIN_GAP - time.monotonic()
+                if wait > 0:
+                    time.sleep(wait)
+                _last_req = time.monotonic()
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        try:
+            with urllib.request.urlopen(req, timeout=tries[k]) as r:
+                return json.loads(r.read().decode())
+        except urllib.error.HTTPError as e:
+            if e.code == 429 and len(tries) < 8:
+                ra = e.headers.get("Retry-After") if e.headers else None
+                time.sleep(float(ra) if ra and ra.replace(".", "").isdigit() else 20)
+                if MIN_GAP:
+                    MIN_GAP = min(MIN_GAP * 1.3, 4.0)
+                tries.append(20)
+                k += 1
+                continue
+            raise
+        except Exception as e:  # таймаут, обрыв
+            last = e
+        k += 1
+    raise last
+
+
+def _clean_title(t: str) -> str:
+    # «Песня (Remastered 2011)», «Песня [Bonus Track]» — без пометок ищется лучше
+    t = re.sub(r"\s*[\(\[][^\)\]]*(remaster|bonus|live|demo|version|edit|mix|mono|stereo)[^\)\]]*[\)\]]", "", t, flags=re.I)
+    return t.strip()
+
+
+def _norm(t: str) -> str:
+    t = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", t or "")           # без скобок: (feat. …), [Live]
+    t = re.sub(r"\s+(feat\.?|ft\.?|при уч\.?)\s.*$", "", t, flags=re.I)
+    return re.sub(r"[^\w]+", "", t.casefold().replace("ё", "е"))
+
+
+def _search_loose(artist: str, title: str, duration: float):
+    """Запасной поиск одной строкой «исполнитель название» — lrclib так находит больше
+    (другое написание исполнителя, кириллица/латиница). Берём только с тем же названием и длиной."""
+    want = _norm(title)
+    if not want:
+        return None
+    a0 = re.split(r"\s*(?:,|&| feat\.? | ft\.? | x | и )\s*", artist or "", maxsplit=1)[0]
+    for q in dict.fromkeys([f"{a0} {_clean_title(title)}".strip(), _clean_title(title)]):
+        res = _get("https://lrclib.net/api/search?" + urllib.parse.urlencode({"q": q}))
+        res = [r for r in res if (r.get("syncedLyrics") or r.get("plainLyrics"))
+               and _norm(r.get("trackName", "")) == want
+               and (not duration or abs((r.get("duration") or 0) - duration) < 6)]
+        if q == _clean_title(title):   # без исполнителя — только если и исполнитель похож
+            na = _norm(a0)
+            res = [r for r in res if na and (na in _norm(r.get("artistName", "")) or _norm(r.get("artistName", "")) in na)]
+        if res:
+            res.sort(key=lambda r: (not r.get("syncedLyrics"), abs((r.get("duration") or 0) - (duration or 0))))
+            return res[0]
+    return None
+
+
+_CREDIT = re.compile(r"^\s*(作词|作曲|编曲|制作人|混音|母带|录音|监制|lyrics by|composed by|produced by)\s*[:：]", re.I)
+
+
+def _words(t: str) -> set:
+    return {w for w in re.findall(r"\w+", (t or "").casefold()) if len(w) > 2}
+
+
+def _netease(artist: str, title: str, duration: float, plain: str | None):
+    """music.163.com — запасная база. Берём, только если совпали название, исполнитель, длина (±4 с) и,
+    когда текст уже есть, сами слова. Отвечает в том же виде, что lrclib."""
+    def get(u):
+        r = urllib.request.Request(u, headers={"User-Agent": UA, "Referer": "https://music.163.com/"})
+        with urllib.request.urlopen(r, timeout=10) as f:
+            return json.loads(f.read().decode())
+    na, nt = _norm(artist), _norm(title)
+    if not na or not nt or not duration:
+        return None
+    res = get("https://music.163.com/api/search/get?" + urllib.parse.urlencode(
+        {"s": f"{artist} {title}", "type": 1, "limit": 10}))
+    for s in ((res.get("result") or {}).get("songs") or []):
+        names = [_norm(a.get("name", "")) for a in s.get("artists", [])]
+        if _norm(s.get("name", "")) != nt or abs(s.get("duration", 0) / 1000 - duration) > 4 \
+                or not any(n and (n in na or na in n) for n in names):
+            continue
+        txt = ((get(f"https://music.163.com/api/song/lyric?id={s['id']}&lv=1&kv=1&tv=-1").get("lrc")) or {}).get("lyric") or ""
+        txt = "\n".join(l for l in txt.split("\n") if not _CREDIT.match(_TIME.sub("", l)))
+        lines, synced = parse(txt)
+        body = [t for _, t in lines if t]
+        if not synced or len(body) < 5:
+            return None
+        if plain:
+            a, b = _words(plain), _words(" ".join(body))
+            if not a or len(a & b) < 0.6 * max(len(a), len(b)):
+                return None
+        return {"syncedLyrics": txt, "plainLyrics": plain, "artistName": s["artists"][0]["name"], "trackName": s["name"],
+                "albumName": (s.get("album") or {}).get("name"), "duration": s["duration"] / 1000, "id": f"163:{s['id']}"}
+    return None
+
+
+def fetch(path: str, artist: str, title: str, album: str, duration: float) -> Lyrics | None:
+    """lrclib.net: сначала точный запрос по исполнителю/названию/длине, потом поиск."""
+    global net_error
+    CACHE.mkdir(parents=True, exist_ok=True)
+    title = _clean_title(title)
+    found = None
+    net_error = False
+    try:
+        q = {"artist_name": artist, "track_name": title}
+        if album:
+            q["album_name"] = album
+        if duration:
+            q["duration"] = int(round(duration))
+        try:
+            found = _get("https://lrclib.net/api/get?" + urllib.parse.urlencode(q))
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+        # точный запрос часто отдаёт запись без времени, хотя рядом есть такая же со временем → ищем дальше
+        first = found if found and (found.get("syncedLyrics") or found.get("plainLyrics") or found.get("instrumental")) else None
+        if not first or not (first.get("syncedLyrics") or first.get("instrumental")):
+            res = _get("https://lrclib.net/api/search?" + urllib.parse.urlencode(
+                {"artist_name": artist, "track_name": title}))
+            # ближайший по длине, синхронные — в приоритете
+            res = [r for r in res if r.get("syncedLyrics") or r.get("plainLyrics")]
+            if duration:
+                res = [r for r in res if abs((r.get("duration") or 0) - duration) < 8] or []
+            res.sort(key=lambda r: (not r.get("syncedLyrics"), abs((r.get("duration") or 0) - duration)))
+            if first:       # текст уже есть: берём другую запись, только если она со временем и слова те же
+                a = _words(first["plainLyrics"])
+                res = [r for r in res if r.get("syncedLyrics")
+                       and len(a & _words(_TIME.sub("", r["syncedLyrics"]))) >= 0.6 * max(len(a), 1)]
+            found = res[0] if res else first
+        if not found:
+            found = _search_loose(artist, title, duration)
+    except Exception as e:  # noqa: BLE001
+        net_error = repr(e)[:120] or True
+        return None  # нет сети — попробуем ещё раз позже, кэш не трогаем
+    f = _cache_file(path)
+    if not found or not (found.get("syncedLyrics") or found.get("instrumental")):
+        try:                                    # вторая база: только со временем строк и для того же текста
+            found = _netease(artist, title, duration, (found or {}).get("plainLyrics")) or found
+        except Exception:  # noqa: BLE001
+            pass
+    if not found:
+        f.write_text(json.dumps({"miss": True, "at": time.time()}))
+        return None
+    d = {"synced": found.get("syncedLyrics"), "plain": found.get("plainLyrics"),
+         "instrumental": bool(found.get("instrumental")), "at": time.time(),
+         # с какой песни сайта взято — для проверки «не чужой ли текст»
+         "match": {"artist": found.get("artistName"), "track": found.get("trackName"),
+                   "album": found.get("albumName"), "dur": found.get("duration"), "id": found.get("id")}}
+    f.write_text(json.dumps(d, ensure_ascii=False))
+    if (d["instrumental"] and not (d["synced"] or d["plain"])) or \
+            is_instrumental_name(d["match"]["track"] or "", d["match"]["album"] or ""):
+        return Lyrics([], False, "lrclib", instrumental=True)
+    return _make(d["synced"] or d["plain"], "lrclib")
+
+
+def find_yt(uid: str, artist: str, title: str, album: str, duration: float, online=True) -> Lyrics | None:
+    """YT Music со временем строк → lrclib → YT Music без времени."""
+    if is_instrumental_name(title, album):
+        return Lyrics([], False, "название", instrumental=True)
+    cached, net = from_cache(uid)
+    if cached or not online:
+        return net
+    from . import ytm
+    try:
+        text, timed = ytm.lyrics(uid[3:]) or ("", False)
+    except Exception:  # noqa: BLE001
+        text, timed = "", False
+    if not timed:
+        net = fetch(uid, artist.split(", ")[0], title, album, duration)
+        if net or not text:
+            return net
+    CACHE.mkdir(parents=True, exist_ok=True)
+    _cache_file(uid).write_text(json.dumps({"synced" if timed else "plain": text, "at": time.time(),
+                                            "match": {"id": uid}}, ensure_ascii=False))
+    return _make(text, "youtube")
+
+
+def find(path: str, artist: str, title: str, album: str, duration: float, online=True) -> Lyrics | None:
+    """Текст, как его показывать: своя разметка → проверенное по голосу время → как есть."""
+    raw = find_yt if path.startswith("yt:") else find_raw
+    return with_align(path, raw(path, artist, title, album, duration, online))
+
+
+def find_raw(path: str, artist: str, title: str, album: str, duration: float, online=True) -> Lyrics | None:
+    """Порядок: синхронный из файла → кэш/сеть (там чаще с временем строк) → обычный из тегов.
+    path может быть «файл#номер» (песня из .cue) — тогда теги файла не смотрим, они про весь альбом.
+    В названии или альбоме «Instrumental» — текста нет (lrclib часто даёт слова вокальной версии)."""
+    if is_instrumental_name(title, album):
+        return Lyrics([], False, "название", instrumental=True)
+    local = None if "#" in path and not os.path.exists(path) else from_file(path)
+    if local and local.synced:
+        return local
+    cached, net = from_cache(path)
+    if not cached and online:
+        net = fetch(path, artist, title, album, duration)
+    if net and (net.synced or net.instrumental or not local):
+        return net
+    return local or net or from_extra(path)
+
+
+def from_extra(path: str) -> Lyrics | None:
+    """В сети нет: слова от другой версии этой песни или услышанные моделью (nota/extra.py)."""
+    from . import extra
+    d = extra.load(path)
+    if not d or d["kind"] == "none":
+        return None
+    if d["kind"] == "instr":
+        return Lyrics([], False, "нет голоса", instrumental=True)
+    return Lyrics([(None, x) for x in d["lines"]], False, d["kind"])
+
+
+def body(ly: Lyrics) -> tuple[list[str], list[float] | None]:
+    """Непустые строки и их время (или None) — в таком виде текст идёт в разбор и в ручную разметку."""
+    rows = [(t, s.strip()) for t, s in ly.lines if s.strip()]
+    return [s for _, s in rows], [t for t, _ in rows] if ly.synced else None
+
+
+def with_align(path: str, ly: Lyrics | None) -> Lyrics | None:
+    if not ly or ly.instrumental or not ly.lines:
+        return ly
+    from . import align, manual
+    texts, ref = body(ly)
+    d = align.load(path, texts, ref)
+    good = d if d and d["verdict"] != "low" else None
+    hand = manual.load(path, texts)
+    if hand:        # отмечено руками — главнее всего; буквы берём, где разбор рядом
+        ch = [c if c and abs(c[0] / 100 - t) < 1 else [] for c, t in zip(good["chars"], hand)] if good else None
+        return Lyrics(list(zip(hand, texts)), True, "manual", chars=ch, tag="manual")
+    if not d:
+        return with_auto(path, ly)          # ещё не разобрано — старое, примерное (Whisper), если есть
+    if not good:
+        if ly.source == "heard":
+            return None                     # услышанное не нашлось в голосе — выдумка, не показываем
+        ly.tag = "low"
+        return ly
+    lines, chars, k = [], [], 0
+    keep_gaps = good["verdict"] in ("keep", "shift")     # пустые строки сайта = паузы, время то же + сдвиг
+    for t, s in ly.lines:
+        if s.strip():
+            lines.append((good["times"][k], s.strip())); chars.append(good["chars"][k]); k += 1
+        elif keep_gaps and ly.synced:
+            lines.append((max(t + good["shift"], lines[-1][0] if lines else 0.0), "")); chars.append([])
+    return Lyrics(lines, True, ly.source if ly.source in ("heard", "version") else "align", chars=chars, tag=good["verdict"])
+
+
+def with_auto(path: str, ly: Lyrics | None) -> Lyrics | None:
+    """Текст без времени + рассчитанное время строк (tools/lyrsync) → синхронный, source «auto»."""
+    if not ly or ly.synced or ly.instrumental or not ly.lines:
+        return ly
+    try:
+        from . import lyrsync
+        got = lyrsync.load(path, [t for _, t in ly.lines])
+    except Exception:
+        got = None
+    return Lyrics(got, True, "auto") if got else ly

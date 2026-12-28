@@ -1,0 +1,877 @@
+import QtQuick
+import QtQuick.Window
+import QtQuick.Shapes
+import Nota
+
+Window {
+    id: win
+    width: 1400
+    height: 900
+    minimumWidth: 900
+    minimumHeight: 640
+    visible: true
+    title: player.title ? player.title + " — " + player.artist : "nota"
+    // рамка своя: шапка прозрачная, под ней тот же фон-обложка (системная всегда серая)
+    flags: Qt.Window | Qt.FramelessWindowHint
+    color: "transparent"           // чтобы углы были скруглёнными
+    property color bg: player.bg
+    Behavior on bg { ColorAnimation { duration: 700 } }
+    readonly property bool fullScr: visibility === Window.FullScreen
+    readonly property bool floating: visibility === Window.Windowed
+    readonly property int headH: fullScr ? 0 : 40
+
+    property color accent: player.accent
+    Behavior on accent { ColorAnimation { duration: 700 } }      // цвет переливается вместе с обложкой
+    readonly property bool zenPage: player.page === "zen"
+    // «только визуализатор»: в zen панель внизу как в библиотеке (мини-обложка, название, полоса)
+    readonly property bool vizFull: zenPage && (player.clip.on ? player.clip.isFull : player.view === "viz" && player.vizFull)
+    readonly property bool bigBar: zenPage && !vizFull
+    // 0 — панель библиотеки, 1 — панель zen; всё в ней плавно едет между двумя раскладками
+    property real big: bigBar ? 1 : 0
+    Behavior on big { NumberAnimation { duration: 340; easing.type: Easing.InOutCubic } }
+    function mix(a, b) { return a + (b - a) * big }
+    readonly property real barFull: mix(96, 150)
+    // ничего не играет — панели внизу нет; с первой песней она выезжает снизу
+    property real barShow: player.title !== "" ? 1 : 0
+    Behavior on barShow { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
+    readonly property int barH: Math.round(barFull * barShow)
+    readonly property string fontName: player.look.font
+    property bool queueOpen: false
+    readonly property bool queueShown: queueOpen && player.title !== ""
+    // широкое окно — очередь сдвигает содержимое, узкое — ложится поверх
+    readonly property bool queueAside: width >= 1150
+    readonly property real queueInset: queueAside ? queue.width * queue.show : 0        // едет вместе с панелью
+    readonly property int queueTarget: queueAside && queueShown ? queue.width : 0       // каким станет
+
+    function fmt(t) {
+        if (!(t > 0)) return "0:00"
+        var m = Math.floor(t / 60), s = Math.floor(t % 60)
+        return m + ":" + (s < 10 ? "0" : "") + s
+    }
+
+    Item {     // всё видимое; слой нужен только для скругления углов
+    id: page
+    anchors.fill: parent
+    layer.enabled: win.floating
+    layer.effect: ShaderEffect {
+        fragmentShader: "shaders/corners.frag.qsb"
+        property var source
+        property real radius: 15 * player.round
+        property size res: Qt.size(width, height)
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        gradient: Gradient {
+            GradientStop { position: 0; color: Qt.darker(win.bg, 1.6) }
+            GradientStop { position: 1; color: win.bg }
+        }
+    }
+
+    // ---------- фон: размытая обложка (готовая картинка из backend.cover_backdrop) ----------
+    Item {
+        id: backdrop
+        anchors.fill: parent
+        opacity: win.zenPage || player.backUrl === "" ? 0 : player.look.back       // у zen свой фон
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 260 } }
+        property string shown: ""
+        // новая обложка «заливает» окно снизу вверх поверх старой, потом сама становится нижним слоем
+        function swap() {
+            var url = player.backUrl
+            if (url === shown) return
+            if (flood.running) flood.stop()
+            backOld.source = shown
+            shown = url
+            if (url === "") return          // обложки нет — фон просто гаснет
+            backNew.source = url
+            if (win.zenPage) settle()
+            else {
+                newWave()
+                flood.start()
+            }
+        }
+        // форма волны: 8 случайных чисел; из 24 вариантов берётся самый непохожий на 12 последних
+        property var lastWaves: []
+        function newWave() {
+            var best = null, bestD = -1
+            for (var k = 0; k < 24; k++) {
+                var c = []
+                for (var i = 0; i < 8; i++) c.push(Math.random())
+                var near = 99
+                for (var j = 0; j < lastWaves.length; j++) {
+                    var d = 0
+                    for (i = 0; i < 8; i++) d += (c[i] - lastWaves[j][i]) * (c[i] - lastWaves[j][i])
+                    near = Math.min(near, d)
+                }
+                if (near > bestD) { bestD = near; best = c }
+            }
+            lastWaves = lastWaves.concat([best]).slice(-12)
+            pour.seed = Qt.vector4d(best[0], best[1], best[2], best[3])
+            pour.seed2 = Qt.vector4d(best[4], best[5], best[6], best[7])
+        }
+        function settle() { backOld.source = shown; pour.level = 0 }
+        Component.onCompleted: swap()
+        Connections { target: player; function onCoverChanged() { backdrop.swap() } }
+        Image { id: backOld; anchors.fill: parent; smooth: true }
+        Image { id: backNew; anchors.fill: parent; smooth: true; visible: false }
+        ShaderEffect {
+            id: pour
+            objectName: "pour"
+            anchors.fill: parent
+            visible: flood.running
+            fragmentShader: "shaders/flood.frag.qsb"
+            property var src: backNew
+            property real level: 0
+            property real t: 0
+            property real aspect: width / Math.max(height, 1)
+            property color tint: win.accent
+            property vector4d seed: Qt.vector4d(0, 0, 0, 0)
+            property vector4d seed2: Qt.vector4d(0, 0, 0, 0)
+        }
+        ParallelAnimation {
+            id: flood
+            NumberAnimation { target: pour; property: "level"; from: 0; to: 1; duration: 1200; easing.type: Easing.InOutSine }
+            NumberAnimation { target: pour; property: "t"; from: 0; to: 1.5; duration: 1200 }
+            onFinished: backdrop.settle()
+        }
+    }
+
+    // ---------- страницы ----------
+    HelpBox { id: help; objectName: "helpBox"; parent: page; accent: win.accent; fontName: win.fontName; onClosed: libView.focusContent() }
+    NameBox { id: nameBox; objectName: "nameBox"; parent: page; accent: win.accent; fontName: win.fontName }
+    Connections { target: browser; function onNameAsked(h) { nameBox.ask(h) } }
+    SongMenu { id: songMenu; objectName: "menu"; parent: page; accent: win.accent; fontName: win.fontName }
+    LibraryView {
+        menu: songMenu
+        id: libView
+        wholeW: win.width
+        queueW: win.queueAside ? queue.width : 0
+        anchors.fill: parent
+        anchors.rightMargin: win.queueInset
+        inset: win.queueInset
+        insetTarget: win.queueTarget
+        topInset: win.headH
+        barH: Math.round(96 * win.barShow)
+        opacity: win.zenPage ? 0 : 1
+        visible: opacity > 0
+        scale: win.zenPage ? 0.97 : 1
+        Behavior on opacity { NumberAnimation { duration: 260 } }
+        Behavior on scale { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+        onKeyPressed: function (e) { win.handleKey(e) }
+    }
+    ZenView {     // выезжает снизу, как плеер в YouTube Music
+        id: zenView
+        rightInset: win.queueInset
+        insetTarget: win.queueTarget
+        topInset: win.headH
+        width: parent.width
+        height: parent.height
+        barH: Math.round(((player.clip.on ? player.clip.isFull : player.view === "viz" && player.vizFull) ? 96 : 150) * win.barShow)   // своя, чтобы обложка не прыгала
+        vizFull: win.vizFull
+        rowHost: bar
+        y: win.zenPage ? 0 : parent.height * 0.35
+        opacity: win.zenPage ? 1 : 0
+        visible: opacity > 0
+        Behavior on y { NumberAnimation { duration: 340; easing.type: Easing.OutCubic } }
+        Behavior on opacity { NumberAnimation { duration: 280 } }
+    }
+
+    HoverHandler { enabled: win.zenPage; onPointChanged: zenView.stir(point.position) }
+
+    // ---------- очередь справа ----------
+    QueuePanel {
+        menu: songMenu
+        id: queue
+        objectName: "queuePanel"
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: win.barH
+        x: parent.width - width * show
+        property real show: win.queueShown ? 1 : 0
+        Behavior on show { NumberAnimation { duration: 360; easing.type: Easing.InOutCubic } }
+        visible: show > 0
+        topInset: win.headH
+        solid: win.zenPage || !win.queueAside
+    }
+
+    // ---------- низ: название, ритм, полоса, кнопки ----------
+    Item {
+        id: bar
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: win.barH - win.barFull
+        height: win.barFull
+        visible: win.barShow > 0
+
+        // клик по пустому месту панели — открыть/закрыть zen (как плеер в YouTube Music);
+        // кнопки, полоса и громкость лежат выше и ловят клик сами
+        MouseArea {
+            anchors.fill: parent
+            enabled: player.title !== ""
+            cursorShape: Qt.PointingHandCursor
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            onClicked: function (m) { if (m.button === Qt.RightButton) songMenu.openAt(this, m, "now", 0); else player.togglePage() }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            visible: opacity > 0
+            opacity: win.vizFull ? 0 : 1 - win.big
+            color: Qt.rgba(0, 0, 0, 0.35)
+            Rectangle { width: parent.width; height: 1; color: Qt.alpha(win.accent, 0.28) }
+        }
+        Rectangle {   // «только визуализатор»: без плашки — мягкое полупрозрачное затемнение в цвет обложки, начинается выше панели
+            id: vizShade
+            visible: win.vizFull
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: parent.height + 90
+            readonly property color shade: Qt.darker(win.accent, 3.2)
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 0.45; color: Qt.alpha(vizShade.shade, 0.22) }
+                GradientStop { position: 1.0; color: Qt.alpha(vizShade.shade, 0.6) }
+            }
+        }
+        Rectangle {
+            anchors.fill: parent
+            visible: opacity > 0
+            opacity: win.big
+            gradient: Gradient {
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: 0.5; color: Qt.rgba(0, 0, 0, player.view === "viz" ? 0.65 : 0.35) }
+            }
+        }
+
+        // мини-обложка (в библиотеке): клик — в zen
+        Rectangle {
+            id: mini
+            visible: opacity > 0 && player.title !== ""
+            opacity: 1 - win.big
+            scale: 1 - 0.25 * win.big
+            x: 20 - 24 * win.big
+            y: 14 + 6 * win.big
+            width: 56; height: 56
+            radius: 6 * player.round
+            color: Qt.darker(win.accent, 2.2)
+            Image { id: miniImg; anchors.fill: parent; source: player.coverUrl; fillMode: Image.PreserveAspectCrop; sourceSize.width: 224; mipmap: true; visible: false; asynchronous: true; retainWhileLoading: true }
+            ShaderEffect {      // mipmap — иначе тонкие линии на обложке рвутся в крошки; шейдер — скруглить углы
+                anchors.fill: parent
+                visible: miniImg.status === Image.Ready || miniImg.status === Image.Loading
+                fragmentShader: "shaders/corners.frag.qsb"
+                property var source: miniImg
+                property real radius: mini.radius
+                property size res: Qt.size(width, height)
+            }
+            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                onClicked: win.zenPage ? player.toggleVizFull() : player.setPage("zen") }
+        }
+
+        Column {
+            anchors.left: parent.left
+            anchors.leftMargin: player.title ? win.mix(92, 48) : 48
+            anchors.right: controls.left
+            anchors.rightMargin: 24
+            y: win.mix(17, 18)
+            spacing: win.mix(2, 4)
+            Text {     // размер меняется масштабом: шрифт по целым точкам дёргался бы
+                transformOrigin: Item.TopLeft
+                scale: player.title ? win.mix(17 / 26, 1) : 14 / 26
+                width: Math.min(parent.width, zenView.rowRoom > 0 && win.zenPage ? Math.max(120, bar.width - 96 - zenView.rowRoom) : parent.width) / scale
+                height: implicitHeight * scale
+                text: player.title || (browser.loaded ? qsTr("Выбери альбом — клик по обложке, ▶ — сразу играть") : "")
+                color: player.title ? "#ffffff" : "#8a8aa0"
+                font.family: win.fontName
+                font.pixelSize: 26
+                style: win.vizFull ? Text.Raised : Text.Normal; styleColor: "#c0000000"
+                font.weight: player.title ? Font.Bold : Font.Normal
+                elide: Text.ElideRight
+                MouseArea { anchors.fill: parent; enabled: !win.bigBar && player.title !== ""
+                    cursorShape: Qt.PointingHandCursor; onClicked: player.setPage("zen") }
+            }
+            Text {   // конец альбома — понятно, что музыка кончилась, а не зависла
+                width: parent.width
+                visible: player.ended
+                text: "■  " + player.endText + qsTr("  ·  ▶ — сыграть сначала")
+                color: win.accent
+                font.family: win.fontName
+                font.pixelSize: win.bigBar ? 15 : 13
+                style: win.vizFull ? Text.Raised : Text.Normal; styleColor: "#c0000000"
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+                opacity: visible ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 250 } }
+            }
+            Row {   // исполнитель · альбом · качество: первые два — ссылки на свои страницы
+                id: whoRow
+                transformOrigin: Item.TopLeft
+                scale: win.mix(13 / 15, 1)
+                width: parent.width / scale
+                height: implicitHeight * scale
+                visible: !player.ended || win.bigBar
+                readonly property real room: width - (metaT.visible ? metaT.implicitWidth * win.big : 0)
+                BarLink {
+                    objectName: "artistLink"
+                    text: player.artist
+                    width: Math.min(implicitWidth, Math.max(whoRow.room * 0.45, whoRow.room - albumLink.implicitWidth - 24))
+                    onClicked: { libView.searchField.text = ""; browser.act("now", 0, "artist"); player.setPage("library") }
+                }
+                BarText { visible: player.artist !== "" && player.album !== ""; text: "  ·  " }
+                BarLink {
+                    id: albumLink
+                    objectName: "albumLink"
+                    text: player.album
+                    width: Math.min(implicitWidth, Math.max(0, whoRow.room - x))
+                    onClicked: { libView.searchField.text = ""; browser.act("now", 0, "album"); player.setPage("library") }
+                }
+                BarText { id: metaT; visible: win.big > 0 && player.meta !== ""; opacity: win.big; text: "  ·  " + player.meta }
+            }
+            Row {   // ♩ 128 BPM · ля минор  ● ○ ○ ○
+                id: beatRow
+                // светлый оттенок обложки: читается и на тёмных обложках
+                readonly property color tone: Qt.hsla(Math.max(0, win.accent.hslHue), Math.min(win.accent.hslSaturation, 0.75), 0.72, 1)
+                spacing: 10
+                opacity: Math.max(0, win.big * 2 - 1)
+                visible: opacity > 0 && !player.ended && (player.bpm > 0 || player.keyName !== "")
+                readonly property int k: ((Math.floor(zenView.beatX) % 4) + 4) % 4
+                Text { text: "♩"; color: zenView.beatOn ? beatRow.tone : Qt.darker(beatRow.tone, 1.8); font.pixelSize: 15; visible: player.bpm > 0 }
+                Text { text: Math.round(player.bpm) + " BPM"; color: "#e8e8f0"; font.pixelSize: 14; font.bold: true; visible: player.bpm > 0 }
+                Text { text: "·"; color: "#5a5a70"; font.pixelSize: 14; visible: player.bpm > 0 && player.keyName !== "" }
+                Text { text: player.keyName; color: beatRow.tone; font.pixelSize: 14; visible: player.keyName !== "" }
+                Row {
+                    spacing: 6
+                    visible: player.bpm > 0
+                    anchors.verticalCenter: parent.verticalCenter
+                    Repeater {
+                        model: 4
+                        Rectangle {
+                            required property int index
+                            width: 8; height: 8; radius: 4 * player.round
+                            readonly property bool lit: !player.paused && beatRow.k === index
+                            color: lit ? (index === 0 ? beatRow.tone : "#e8e8f0") : "transparent"
+                            border.color: lit ? color : Qt.alpha(beatRow.tone, 0.45)
+                            border.width: 1.5
+                        }
+                    }
+                }
+            }
+        }
+
+        Text {   // дальше ▸ …
+            anchors.right: parent.right
+            anchors.rightMargin: 48
+            y: 22
+            text: qsTr("дальше ▸ ") + player.upNext
+            visible: win.bigBar && player.upNext !== ""
+            opacity: zenView.rowRoom > 0 ? 0 : player.upNextLevel * win.big
+            color: "#c8c8d8"
+            font.family: win.fontName
+            font.pixelSize: 15
+            width: Math.min(implicitWidth, parent.width * 0.35)
+            elide: Text.ElideRight
+            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.queueOpen = !win.queueOpen }
+        }
+
+        Row {
+            id: controls
+            anchors.right: parent.right
+            anchors.rightMargin: 48
+            y: win.mix(20, 58)
+            spacing: 6
+            Item {     // перемешать очередь; ещё раз — вернуть порядок
+                objectName: "shuffleBtn"
+                width: 34; height: 34; anchors.verticalCenter: parent.verticalCenter
+                visible: player.title !== ""
+                QIcon { anchors.centerIn: parent; kind: "shuffle"
+                    color: player.shuffled ? Qt.lighter(win.accent, 1.5) : xm.containsMouse ? "#ffffff" : "#c0c0d0"
+                    scale: xm.pressed ? 0.85 : xm.containsMouse ? 1.12 : 1
+                    Behavior on scale { NumberAnimation { duration: 120 } }
+                    Behavior on color { ColorAnimation { duration: 200 } } }
+                Rectangle { anchors.horizontalCenter: parent.horizontalCenter; y: 30; width: 4; height: 4; radius: 2; color: Qt.lighter(win.accent, 1.5); visible: player.shuffled }
+                MouseArea { id: xm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: player.toggleShuffle() }
+            }
+            Item {     // повтор: выключен → всё → одна песня
+                objectName: "repeatBtn"
+                width: 34; height: 34; anchors.verticalCenter: parent.verticalCenter
+                visible: player.title !== ""
+                QIcon { anchors.centerIn: parent; kind: "repeat"
+                    color: player.repeatMode > 0 ? Qt.lighter(win.accent, 1.5) : rpm.containsMouse ? "#ffffff" : "#c0c0d0"
+                    scale: rpm.pressed ? 0.85 : rpm.containsMouse ? 1.12 : 1
+                    Behavior on scale { NumberAnimation { duration: 120 } }
+                    Behavior on color { ColorAnimation { duration: 200 } } }
+                Text { visible: player.repeatMode === 2; anchors.centerIn: parent; text: "1"; color: Qt.lighter(win.accent, 1.5); font.pixelSize: 9; font.bold: true }
+                Rectangle { anchors.horizontalCenter: parent.horizontalCenter; y: 30; width: 4; height: 4; radius: 2; color: Qt.lighter(win.accent, 1.5); visible: player.repeatMode > 0 }
+                MouseArea { id: rpm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: player.cycleRepeat() }
+            }
+            TBtn { kind: "prev"; s: 20; onClicked: player.prev() }
+            TBtn { kind: "play"; s: 28; playing: player.title !== "" && !player.paused && !player.ended
+                   onClicked: player.togglePause() }
+            TBtn { kind: "next"; s: 20; onClicked: player.next() }
+            Item { width: 10; height: 1 }
+            Item {   // громкость: тянуть мышкой, клик или колёсико (MouseArea поверх полосок, не внутри Row — Row сдвигал её вбок)
+                width: volBars.width; height: 24
+                Text {      // сколько процентов: под мышкой и пока меняется
+                    objectName: "volText"
+                    property bool live: false
+                    readonly property int vol: Math.round(player.volume)
+                    onVolChanged: if (live) volStay.restart()
+                    Timer { interval: 2500; running: true; onTriggered: parent.live = true }
+                    Timer { id: volStay; interval: 1400 }
+                    anchors.horizontalCenter: parent.horizontalCenter; y: -15
+                    text: vol + " %"
+                    color: vol > 100 ? "#ffb35c" : "#ffffff"      // громче исходного — звук может хрипеть
+                    font.family: win.fontName; font.pixelSize: 12; font.bold: true
+                    opacity: volArea.containsMouse || volArea.pressed || volStay.running ? 1 : 0
+                    visible: opacity > 0
+                    Behavior on opacity { NumberAnimation { duration: 150 } }
+                }
+                anchors.verticalCenter: parent.verticalCenter
+                Row {
+                    id: volBars
+                    spacing: 3
+                    anchors.verticalCenter: parent.verticalCenter
+                    Repeater {
+                        model: 10
+                        Rectangle {
+                            required property int index
+                            width: 5
+                            height: 6 + index * 1.6
+                            radius: 1.5 * player.round
+                            anchors.bottom: parent.bottom
+                            color: Qt.tint("#3a3a4c", Qt.alpha(win.accent, Math.max(0, Math.min(1, player.volume / 10 - index))))   // последняя — частью
+                        }
+                    }
+                }
+                MouseArea {
+                    id: volArea
+                    objectName: "volArea"
+                    hoverEnabled: true
+                    anchors.fill: parent
+                    anchors.margins: -8
+                    cursorShape: Qt.PointingHandCursor
+                    preventStealing: true
+                    onWheel: function (w) { player.setVolume(player.volume + (w.angleDelta.y > 0 ? 5 : -5)) }
+                    function aim(x) { player.setVolume(Math.round(Math.max(0, Math.min(1, (x - 8) / volBars.width)) * 100)) }
+                    onPressed: function (m) { aim(m.x) }
+                    onPositionChanged: function (m) { if (pressed) aim(m.x) }      // за край можно выйти: останется 0 или 100
+                }
+            }
+            Item { width: 8; height: 1 }
+            Item {          // лайк; только когда вошли в аккаунт
+                objectName: "likeBtn"
+                width: 30; height: 34; anchors.verticalCenter: parent.verticalCenter
+                visible: browser.signed && player.title !== ""
+                QIcon { anchors.centerIn: parent; kind: "up"; full: browser.liked
+                    color: browser.liked ? Qt.lighter(win.accent, 1.5) : hm.containsMouse ? "#ffffff" : "#c0c0d0"
+                    scale: hm.pressed ? 0.8 : hm.containsMouse ? 1.12 : 1
+                    Behavior on scale { NumberAnimation { duration: 120 } }
+                    Behavior on color { ColorAnimation { duration: 200 } } }
+                MouseArea { id: hm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.toggleLike() }
+            }
+            Item {     // не нравится — и сразу следующая
+                objectName: "hateBtn"
+                width: 30; height: 34; anchors.verticalCenter: parent.verticalCenter
+                visible: browser.signed && player.title !== ""
+                QIcon { anchors.centerIn: parent; anchors.verticalCenterOffset: 1; kind: "down"; full: browser.disliked
+                    color: browser.disliked ? Qt.lighter(win.accent, 1.5) : dm.containsMouse ? "#ffffff" : "#c0c0d0"
+                    scale: dm.pressed ? 0.8 : dm.containsMouse ? 1.12 : 1
+                    Behavior on scale { NumberAnimation { duration: 120 } }
+                    Behavior on color { ColorAnimation { duration: 200 } } }
+                MouseArea { id: dm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.toggleDislike() }
+            }
+            Rectangle {     // очередь
+                objectName: "queueBtn"
+                width: 34; height: 34
+                anchors.verticalCenter: parent.verticalCenter
+                visible: player.title !== ""
+                color: "transparent"
+                QIcon { anchors.centerIn: parent; kind: "note"
+                    color: win.queueOpen ? Qt.lighter(win.accent, 1.5) : qm.containsMouse ? "#ffffff" : "#c0c0d0"
+                    scale: qm.pressed ? 0.85 : qm.containsMouse ? 1.12 : 1
+                    Behavior on scale { NumberAnimation { duration: 120 } }
+                    Behavior on color { ColorAnimation { duration: 200 } } }
+                MouseArea { id: qm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: win.queueOpen = !win.queueOpen }
+            }
+        }
+
+        // полоса прогресса
+        Item {
+            id: prog
+            anchors.left: parent.left
+            anchors.leftMargin: win.mix(92, 48)
+            anchors.right: parent.right
+            anchors.rightMargin: 48
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: win.mix(8, 22)
+            height: 18
+            visible: player.title !== ""
+            readonly property real frac: player.duration > 0 ? Math.min(player.position / player.duration, 1) : 0
+            Text { id: tl; text: win.fmt(player.position); color: win.vizFull ? "#d0d0dc" : "#a0a0b4"; font.pixelSize: 13; style: win.vizFull ? Text.Raised : Text.Normal; styleColor: "#c0000000"; anchors.verticalCenter: parent.verticalCenter }
+            Text { id: tr; text: win.fmt(player.duration); color: win.vizFull ? "#d0d0dc" : "#a0a0b4"; font.pixelSize: 13; style: win.vizFull ? Text.Raised : Text.Normal; styleColor: "#c0000000"; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter }
+            Rectangle {
+                id: track
+                anchors.left: tl.right; anchors.leftMargin: 14
+                anchors.right: tr.left; anchors.rightMargin: 14
+                anchors.verticalCenter: parent.verticalCenter
+                height: pma.containsMouse ? 6 : 4
+                radius: 3 * player.round
+                color: hasWave ? "transparent" : "#2e2e3e"
+                readonly property bool hasWave: player.wave.length > 0 && player.look.strip === "wave"
+                Item {     // волна песни: тусклая целиком, сверху яркая — до текущего места
+                    id: waveBox
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width
+                    height: 26
+                    visible: track.hasWave
+                    property real grow: track.hasWave ? 1 : 0.1
+                    Behavior on grow { enabled: track.hasWave; NumberAnimation { duration: 420; easing.type: Easing.OutCubic } }
+                    transform: Scale { origin.y: waveBox.height / 2; yScale: waveBox.grow }
+                    WaveView { anchors.fill: parent; peaks: player.wave; color: pma.containsMouse ? "#80ffffff" : "#55ffffff" }
+                    Item {
+                        width: parent.width * prog.frac
+                        height: parent.height
+                        clip: true
+                        WaveView { width: waveBox.width; height: waveBox.height; peaks: player.wave; color: Qt.lighter(win.accent, 1.35) }
+                    }
+                }
+                Rectangle {
+                    visible: !track.hasWave
+                    width: parent.width * prog.frac
+                    height: parent.height
+                    radius: 3 * player.round
+                    color: win.accent
+                }
+                Rectangle {
+                    x: parent.width * prog.frac - width / 2
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 12; height: 12; radius: 6 * player.round
+                    color: "#ffffff"
+                    visible: pma.containsMouse && !track.hasWave
+                }
+                MouseArea {
+                    id: pma
+                    anchors.fill: parent
+                    anchors.margins: -8     // ниже m.x - 8 — из-за этого поля
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onPressed: function (m) { player.seekTo((m.x - 8) / track.width * player.duration) }
+                    onPositionChanged: function (m) { if (pressed) player.seekTo((m.x - 8) / track.width * player.duration) }
+                }
+            }
+        }
+    }
+
+    // ---------- всплывающая подпись ----------
+    Text {
+        id: toast
+        anchors.horizontalCenter: parent.horizontalCenter
+        // в библиотеке — над нижней панелью (сверху мешает названию альбома), в zen — сверху
+        y: win.zenPage ? 28 + win.headH : win.height - win.barH - 56
+        z: 3
+        width: Math.min(implicitWidth, parent.width - 80)
+        elide: Text.ElideRight
+        Rectangle { z: -1; anchors.fill: parent; anchors.margins: -10; anchors.leftMargin: -18; anchors.rightMargin: -18
+            radius: (height / 2) * player.round; color: "#d8101018"; visible: toast.text !== "" }
+        text: player.toast || player.status
+        color: "#e0e0ee"
+        font.family: win.fontName
+        font.pixelSize: 16
+        opacity: 0
+        Connections {
+            target: player
+            function onStatusChanged() { toast.opacity = 1; toastFade.restart() }
+        }
+        SequentialAnimation {
+            id: toastFade
+            PauseAnimation { duration: 1400 }
+            NumberAnimation { target: toast; property: "opacity"; to: 0; duration: 500 }
+        }
+    }
+
+    // ---------- шапка окна ----------
+    Item {
+        id: header
+        objectName: "header"
+        width: parent.width
+        height: win.headH
+        visible: !win.fullScr
+        opacity: win.active ? 1 : 0.6
+        Behavior on opacity { NumberAnimation { duration: 150 } }
+        function toggleMax() { if (win.visibility === Window.Maximized) win.showNormal(); else win.showMaximized() }
+
+        MouseArea {     // потянуть — двигать окно, двойной клик — развернуть
+            anchors.fill: parent
+            property point from
+            property bool moved: false
+            onPressed: function (m) { from = Qt.point(m.x, m.y); moved = false }
+            onPositionChanged: function (m) {
+                if (!moved && Math.abs(m.x - from.x) + Math.abs(m.y - from.y) > 6) { moved = true; win.startSystemMove() }
+            }
+            onDoubleClicked: header.toggleMax()
+        }
+        Text {
+            anchors.centerIn: parent
+            width: Math.min(implicitWidth, parent.width - 280)
+            text: win.title
+            color: "#e8e8f0"
+            font.family: win.fontName
+            font.pixelSize: 14
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
+        }
+        Row {
+            anchors.right: parent.right
+            anchors.rightMargin: 10
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 12
+            WBtn { kind: "help"; objectName: "helpBtn"; onClicked: help.open() }
+            WBtn { kind: "min"; onClicked: win.showMinimized() }
+            WBtn { kind: "max"; onClicked: header.toggleMax() }
+            WBtn { kind: "close"; onClicked: win.close() }
+        }
+    }
+    }     // page
+
+    // края окна — менять размер мышью
+    component Grip: MouseArea {
+        property int edges
+        enabled: win.floating
+        visible: enabled
+        onPressed: win.startSystemResize(edges)
+    }
+    Grip { edges: Qt.LeftEdge; width: 4; height: parent.height; cursorShape: Qt.SizeHorCursor }
+    Grip { edges: Qt.RightEdge; width: 4; height: parent.height; anchors.right: parent.right; cursorShape: Qt.SizeHorCursor }
+    Grip { edges: Qt.TopEdge; width: parent.width; height: 4; cursorShape: Qt.SizeVerCursor }
+    Grip { edges: Qt.BottomEdge; width: parent.width; height: 4; anchors.bottom: parent.bottom; cursorShape: Qt.SizeVerCursor }
+    Grip { edges: Qt.TopEdge | Qt.LeftEdge; width: 12; height: 12; cursorShape: Qt.SizeFDiagCursor }
+    Grip { edges: Qt.TopEdge | Qt.RightEdge; width: 12; height: 12; anchors.right: parent.right; cursorShape: Qt.SizeBDiagCursor }
+    Grip { edges: Qt.BottomEdge | Qt.LeftEdge; width: 12; height: 12; anchors.bottom: parent.bottom; cursorShape: Qt.SizeBDiagCursor }
+    Grip { edges: Qt.BottomEdge | Qt.RightEdge; width: 12; height: 12; anchors.right: parent.right; anchors.bottom: parent.bottom; cursorShape: Qt.SizeFDiagCursor }
+
+    component WBtn: Rectangle {     // кнопки окна: кружок и значок, как в GNOME
+        id: wb
+        property string kind
+        signal clicked
+        width: 24; height: 24; radius: 12 * player.round
+        color: wm.pressed ? "#50ffffff" : wm.containsMouse ? "#34ffffff" : "#1effffff"
+        Text { visible: wb.kind === "help"; anchors.centerIn: parent; text: "?"; color: "#ffffff"; font.family: win.fontName; font.pixelSize: 14; font.bold: true }
+        Rectangle { visible: wb.kind === "min"; x: 8; y: 14; width: 8; height: 2; color: "#ffffff" }
+        Rectangle { visible: wb.kind === "max"; x: 8; y: 8; width: 8; height: 8; color: "transparent"; border.color: "#ffffff"; border.width: 2 }
+        Rectangle { visible: wb.kind === "close"; anchors.centerIn: parent; width: 11; height: 2; rotation: 45; antialiasing: true; color: "#ffffff" }
+        Rectangle { visible: wb.kind === "close"; anchors.centerIn: parent; width: 11; height: 2; rotation: -45; antialiasing: true; color: "#ffffff" }
+        MouseArea { id: wm; anchors.fill: parent; anchors.margins: -5; hoverEnabled: true; onClicked: wb.clicked() }
+    }
+
+    // ---------- клавиши (и в русской раскладке) ----------
+    Shortcut {
+        sequences: ["/", "Ctrl+F"]
+        enabled: !libView.searchField.activeFocus
+        onActivated: { player.setPage("library"); libView.searchField.forceActiveFocus(); libView.searchField.selectAll() }
+    }
+    Shortcut {
+        sequences: ["F5", "Ctrl+R"]
+        enabled: !win.zenPage
+        onActivated: browser.refresh()
+    }
+    Shortcut {
+        sequence: "F1"
+        onActivated: help.open()
+    }
+    Shortcut {
+        sequence: "F11"
+        onActivated: win.visibility = win.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen
+    }
+
+    Item {     // клавиши в zen (в библиотеке их ловят сетка и список)
+        id: keys
+        focus: true
+        Keys.onPressed: function (e) { win.handleKey(e) }
+    }
+    Component.onCompleted: libView.focusContent()
+    Connections {
+        target: player
+        function onPageChanged() { if (win.zenPage) keys.forceActiveFocus(); else libView.focusContent() }
+    }
+    Connections {
+        target: browser
+        function onViewChanged() { if (!win.zenPage && !libView.searchField.activeFocus) libView.focusContent() }
+    }
+
+    function handleKey(e) {
+        e.accepted = false
+        var t = e.text.toLowerCase()
+        var big = e.modifiers & Qt.ShiftModifier
+        if (e.modifiers & Qt.ControlModifier) return
+        if (player.tap) {       // разметка руками: остальные клавиши не мешают
+            if (e.isAutoRepeat) { }
+            else if (e.key === Qt.Key_Space || e.key === Qt.Key_Down) player.tapHit()
+            else if (e.key === Qt.Key_Backspace) player.tapUndo()
+            else if (e.key === Qt.Key_Escape) player.tapCancel()
+            else if (t && "pз".indexOf(t) >= 0) player.togglePause()
+            e.accepted = true
+            return
+        }
+        if (t === "?") help.open()
+        else if (e.key === Qt.Key_Space) player.togglePause()
+        else if (e.key === Qt.Key_Escape || e.key === Qt.Key_Backspace) {
+            if (win.zenPage) player.setPage("library")
+            else if (!browser.back()) return
+        }
+        else if (win.zenPage && e.key === Qt.Key_Left) player.seek(big ? -30 : -5)
+        else if (win.zenPage && e.key === Qt.Key_Right) player.seek(big ? 30 : 5)
+        else if (win.zenPage && e.key === Qt.Key_Up) player.setVolume(player.volume + 5)
+        else if (win.zenPage && e.key === Qt.Key_Down) player.setVolume(player.volume - 5)
+        else if (t && "zя".indexOf(t) >= 0) player.togglePage()
+        else if (t && "nт".indexOf(t) >= 0) player.next()
+        else if (t && "eу".indexOf(t) >= 0) win.queueOpen = !win.queueOpen
+        else if (t && "pзbи".indexOf(t) >= 0) player.prev()
+        else if (t && "iш".indexOf(t) >= 0) player.cycleView()
+        else if (t && "fа".indexOf(t) >= 0) player.toggleScene()
+        else if (win.zenPage && t && "kл".indexOf(t) >= 0) player.toggleLetters()
+        else if (win.zenPage && t && "tе".indexOf(t) >= 0) { if (big) player.tapForget(); else player.tapStart() }
+        else if (win.zenPage && player.view === "viz" && t && "vм".indexOf(t) >= 0) player.vizStep(big ? -1 : 1)
+        else if (win.zenPage && player.view === "wave" && t && "rк".indexOf(t) >= 0) player.toggleSpin()
+        else if (win.zenPage && !player.vizFull && t && "rк".indexOf(t) >= 0) player.setDiscZen(!player.discZen)
+        else if (win.zenPage && player.view === "wave" && t && "vм".indexOf(t) >= 0) player.waveStep(big ? -1 : 1)
+        else if (win.zenPage && player.clip.on && (e.key === Qt.Key_Tab || (t && "hр".indexOf(t) >= 0))) player.clip.toggleFull()
+        else if (win.zenPage && player.view === "viz" && (e.key === Qt.Key_Tab || (t && "hр".indexOf(t) >= 0))) player.toggleVizFull()
+        else if (t && "cс".indexOf(t) >= 0) { player.setPage("library"); browser.showCurrent() }
+        else if (t && "sыі".indexOf(t) >= 0) { if (win.zenPage) browser.shuffleAll(); else browser.shuffle() }   // в zen не видно, что открыто в библиотеке
+        else if (t && "oщ".indexOf(t) >= 0) browser.reveal(win.zenPage ? -1 : libView.hoverRow)   // файл песни в «Файлах»
+        else if (t && "]ъї".indexOf(t) >= 0) player.shiftLyrics(0.25)
+        else if (t && "[х".indexOf(t) >= 0) player.shiftLyrics(-0.25)
+        else if (t && "+=".indexOf(t) >= 0) player.setVolume(player.volume + 5)
+        else if (t === "-") player.setVolume(player.volume - 5)
+        else if (t && "qй".indexOf(t) >= 0) Qt.quit()
+        else return
+        e.accepted = true
+    }
+
+    component BarText: Text {
+        color: win.vizFull ? "#e4e4ee" : "#b0b0c4"
+        font.family: win.fontName
+        font.pixelSize: 15
+        style: win.vizFull ? Text.Raised : Text.Normal; styleColor: "#c0000000"
+        elide: Text.ElideRight
+    }
+    component BarLink: BarText {     // при наведении светлеет и подчёркивается
+        id: link
+        signal clicked
+        visible: text !== ""
+        font.underline: lm.containsMouse
+        color: lm.containsMouse ? "#ffffff" : win.vizFull ? "#e4e4ee" : "#b0b0c4"
+        MouseArea { id: lm; anchors.fill: parent; anchors.topMargin: -3; anchors.bottomMargin: -3
+            hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: link.clicked() }
+    }
+
+    // кнопка панели: значок нарисован фигурами (у символов ▶ и ⏸ разная ширина — панель прыгала),
+    // размер постоянный; наведение — чуть больше, нажатие — «вдавливается» и пружинит, круг-волна;
+    // ▶ ⇄ ⏸ поворачиваются друг в друга, ⏮ ⏭ дёргаются в свою сторону
+    component TBtn: Item {
+        id: b
+        property string kind: "play"
+        property bool playing: false
+        property real s: 22
+        signal clicked
+        width: s + 18
+        height: s + 18
+        anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+        property color col: ma.containsMouse ? "#ffffff" : "#c0c0d0"
+        Behavior on col { ColorAnimation { duration: 150 } }
+
+        Rectangle {   // волна от нажатия
+            id: ripple
+            anchors.centerIn: parent
+            width: 0; height: width; radius: width / 2
+            color: win.accent
+            opacity: 0
+        }
+        ParallelAnimation {
+            id: rippleAnim
+            NumberAnimation { target: ripple; property: "width"; from: b.s * 0.6; to: b.s * 2.1; duration: 380; easing.type: Easing.OutCubic }
+            NumberAnimation { target: ripple; property: "opacity"; from: 0.35; to: 0; duration: 380; easing.type: Easing.OutCubic }
+        }
+
+        Item {
+            id: ic
+            anchors.centerIn: parent
+            width: b.s; height: b.s
+            scale: ma.pressed ? 0.8 : (ma.containsMouse ? 1.12 : 1)
+            Behavior on scale { SpringAnimation { spring: 5; damping: 0.28; epsilon: 0.005 } }
+            transform: Translate { id: nudge }
+
+            // ▶
+            Shape {
+                anchors.fill: parent
+                visible: b.kind === "play"
+                preferredRendererType: Shape.CurveRenderer
+                opacity: b.playing ? 0 : 1
+                scale: b.playing ? 0.5 : 1
+                rotation: b.playing ? -90 : 0
+                Behavior on opacity { NumberAnimation { duration: 180 } }
+                Behavior on scale { NumberAnimation { duration: 260; easing.type: Easing.OutBack } }
+                Behavior on rotation { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+                ShapePath {
+                    strokeColor: b.col; strokeWidth: b.s * 0.08; joinStyle: ShapePath.RoundJoin
+                    fillColor: b.col
+                    startX: b.s * 0.2; startY: b.s * 0.08
+                    PathLine { x: b.s * 0.94; y: b.s * 0.5 }
+                    PathLine { x: b.s * 0.2; y: b.s * 0.92 }
+                    PathLine { x: b.s * 0.2; y: b.s * 0.08 }
+                }
+            }
+            // ⏸
+            Item {
+                anchors.fill: parent
+                visible: b.kind === "play"
+                opacity: b.playing ? 1 : 0
+                scale: b.playing ? 1 : 0.5
+                rotation: b.playing ? 0 : 90
+                Behavior on opacity { NumberAnimation { duration: 180 } }
+                Behavior on scale { NumberAnimation { duration: 260; easing.type: Easing.OutBack } }
+                Behavior on rotation { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+                Rectangle { x: b.s * 0.16; y: b.s * 0.08; width: b.s * 0.24; height: b.s * 0.84; radius: b.s * 0.06; color: b.col }
+                Rectangle { x: b.s * 0.6; y: b.s * 0.08; width: b.s * 0.24; height: b.s * 0.84; radius: b.s * 0.06; color: b.col }
+            }
+            // ⏮ / ⏭ (⏭ — то же, отражённое)
+            Item {
+                anchors.fill: parent
+                visible: b.kind !== "play"
+                transform: Scale { origin.x: b.s / 2; xScale: b.kind === "next" ? -1 : 1 }
+                Rectangle { x: b.s * 0.08; y: b.s * 0.12; width: b.s * 0.15; height: b.s * 0.76; radius: b.s * 0.05; color: b.col }
+                Shape {
+                    anchors.fill: parent
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        strokeColor: b.col; strokeWidth: b.s * 0.08; joinStyle: ShapePath.RoundJoin
+                        fillColor: b.col
+                        startX: b.s * 0.92; startY: b.s * 0.14
+                        PathLine { x: b.s * 0.3; y: b.s * 0.5 }
+                        PathLine { x: b.s * 0.92; y: b.s * 0.86 }
+                        PathLine { x: b.s * 0.92; y: b.s * 0.14 }
+                    }
+                }
+            }
+        }
+        SequentialAnimation {
+            id: nudgeAnim
+            NumberAnimation { target: nudge; property: "x"; to: (b.kind === "next" ? 1 : -1) * b.s * 0.3; duration: 90; easing.type: Easing.OutQuad }
+            NumberAnimation { target: nudge; property: "x"; to: 0; duration: 260; easing.type: Easing.OutBack }
+        }
+        MouseArea {
+            id: ma
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+                rippleAnim.restart()
+                if (b.kind !== "play") nudgeAnim.restart()
+                b.clicked()
+            }
+        }
+    }
+}
