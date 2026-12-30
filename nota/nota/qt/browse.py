@@ -346,7 +346,7 @@ class Browser(QObject):
         self.index = player.index
         self.artists = ListModel(["name", "label", "n"])
         self.grid = ListModel(["title", "sub", "kind", "playing", "thumb", "hue", "who"])
-        self.tracks = ListModel(["idx", "no", "title", "artist", "dur", "playing", "disc", "words", "sect", "pic"])
+        self.tracks = ListModel(["idx", "no", "title", "artist", "dur", "playing", "disc", "words", "sect", "pic", "album", "tail"])
         self.queue = ListModel(["title", "artist", "dur", "thumb", "part"])
         self._qnow: dict = {}
         self._qtotal = ""
@@ -2306,9 +2306,11 @@ class Browser(QObject):
         for n, i in enumerate(idxs):
             t = self.index.tracks[i]
             who = t.artist or t.album_artist
-            if self._view == "search":
-                who = " · ".join(x for x in (who, library.clean_album_title(t.album), t.year, ytm.VIEWS.get(t.vid, "") if i in films else "") if x)
-            rows.append(dict(idx=i, pic=self._row_pic(i) if pics else "", no=t.track_no or n + 1, title=t.title or "?", artist=who,
+            album = tail = ""
+            if self._view == "search":            # имя и альбом — две разные ссылки, год и просмотры — просто текст
+                album = library.clean_album_title(t.album) or ""
+                tail = " · ".join(str(x) for x in (t.year, ytm.VIEWS.get(t.vid, "") if i in films else "") if x)
+            rows.append(dict(idx=i, pic=self._row_pic(i) if pics else "", no=t.track_no or n + 1, title=t.title or "?", artist=who, album=album, tail=tail,
                              dur=fmt_time(t.duration),
                              playing=i == ci, disc=t.disc_no if len(discs) > 1 else 0,
                              words=(words or {}).get(i, ""), sect=sects[n] if sects else T("В словах песни") if words and i in words else T("Видео") if i in films else T("Песни") if first else ""))

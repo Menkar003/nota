@@ -1001,6 +1001,7 @@ Item {
         readonly property real rowW: lib.calmW - side.width - 48
         Translate { id: whoShift; x: lib.slack * (browser.view === "search" ? 0.57 : 0.72) }
         Translate { id: durShift; x: lib.slack }
+        FontMetrics { id: whoFm; font.family: lib.fontName; font.pixelSize: 13 }
         anchors.top: head.bottom
         anchors.bottom: parent.bottom
         anchors.bottomMargin: lib.barH
@@ -1079,6 +1080,8 @@ Item {
             required property int no
             required property string title
             required property string artist
+            required property string album      // только в поиске: альбом — своя ссылка
+            required property string tail       // год, просмотры
             required property string dur
             required property bool playing
             required property int disc
@@ -1144,18 +1147,27 @@ Item {
                 font.italic: true
                 elide: Text.ElideRight
             }
-            Text { textFormat: Text.PlainText;
-                id: whoT
+            Item {      // исполнитель · альбом · год: первые два — отдельные ссылки (области — ниже, поверх строки)
+                id: whoBox
                 x: trow.textX + trow.calm * (browser.view === "search" ? 0.57 : 0.72)
                 transform: whoShift
-                width: trow.calm * (browser.view === "search" ? 0.43 : 0.28) - (rowHover.hovered ? 62 : 0)
-                anchors.verticalCenter: parent.verticalCenter
-                text: trow.artist
-                color: whoM.containsMouse ? "#ffffff" : "#8a8aa0"
-                font.underline: whoM.containsMouse
-                font.family: lib.fontName
-                font.pixelSize: 13
-                elide: Text.ElideRight
+                readonly property real full: trow.calm * (browser.view === "search" ? 0.43 : 0.28)
+                width: full - (rowHover.hovered ? 62 : 0)
+                height: parent.height
+                readonly property real gap: trow.artist && trow.album ? Math.ceil(whoFm.advanceWidth(" · ")) : 0
+                readonly property real wholeWho: trow.artist ? Math.ceil(whoFm.advanceWidth(trow.artist)) + 1 : 0
+                readonly property real wholeAlb: trow.album ? Math.ceil(whoFm.advanceWidth(trow.album)) + 1 : 0
+                // не помещаются оба — имени не меньше половины места; от наведения не зависит, иначе альбом уезжает из-под курсора
+                readonly property real whoW: Math.min(wholeWho, trow.album ? Math.max(full / 2, full - gap - wholeAlb) : width)
+                readonly property real albX: whoW + gap
+                readonly property real albW: Math.max(0, Math.min(wholeAlb, width - albX))
+                WhoText { objectName: "rowWho"; width: whoBox.whoW; text: trow.artist
+                    color: whoM.containsMouse ? "#ffffff" : "#8a8aa0"; font.underline: whoM.containsMouse }
+                WhoText { visible: whoBox.gap > 0; x: whoBox.whoW; text: " · " }
+                WhoText { objectName: "rowAlbum"; x: whoBox.albX; width: whoBox.albW; text: trow.album
+                    color: albM.containsMouse ? "#ffffff" : "#8a8aa0"; font.underline: albM.containsMouse }
+                WhoText { x: whoBox.albX + whoBox.albW; width: Math.max(0, whoBox.width - x); visible: trow.tail !== "" && width > 12
+                    text: (x > 0 ? " · " : "") + trow.tail }
             }
             Text { textFormat: Text.PlainText;
                 x: tracks.rowW - 16 - width
@@ -1186,10 +1198,18 @@ Item {
             MouseArea {      // имя — ссылка на исполнителя
                 id: whoM
                 transform: whoShift
-                x: whoT.x; width: Math.min(whoT.implicitWidth, whoT.width); height: parent.height
+                x: whoBox.x; width: whoBox.whoW; height: parent.height
                 hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                 acceptedButtons: Qt.LeftButton
                 onClicked: browser.act("track", trow.index, "artist")
+            }
+            MouseArea {      // альбом — ссылка на альбом
+                id: albM
+                transform: whoShift
+                x: whoBox.x + whoBox.albX; width: whoBox.albW; height: parent.height
+                hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                acceptedButtons: Qt.LeftButton
+                onClicked: browser.act("track", trow.index, "album")
             }
             HoverHandler { id: rowHover }
             z: rowHover.hovered ? 1 : 0          // подсказка — поверх соседней строки
@@ -1232,6 +1252,8 @@ Item {
     }
 
     // ---------- карточка в поиске ----------
+    component WhoText: Text { textFormat: Text.PlainText; anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+        color: "#8a8aa0"; font.family: lib.fontName; font.pixelSize: 13; elide: Text.ElideRight }
     component Rounded: Item {     // картинка со скруглёнными углами (радиус = половина — круг)
         id: rd
         property url source
