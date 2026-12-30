@@ -20,7 +20,7 @@ def prepare(out: Path) -> dict:
     conf.mkdir(parents=True, exist_ok=True)
     (conf / "config.json").write_text(json.dumps({"roots": [str(music)], "lyrics_online": False, "covers_online": False}), encoding="utf-8")
     (conf / "qt.json").write_text(json.dumps({"music": "files"}), encoding="utf-8")
-    return dict(os.environ, NOTA_NAME="nota-ytm", NOTA_LANG="ru", NOTA_AO="null", PYTHONPATH=str(ROOT), PYTHONUNBUFFERED="1", QT_FORCE_STDERR_LOGGING="1",
+    return dict(os.environ, NOTA_NAME="nota-ytm", NOTA_LANG="ru", NOTA_AO="null", PYTHONPATH=str(ROOT), PYTHONSAFEPATH="1", PYTHONUNBUFFERED="1", QT_FORCE_STDERR_LOGGING="1",
                 **{f"XDG_{k.upper()}_HOME": str(out / k) for k in ("config", "cache", "state", "data")})
 
 
@@ -68,6 +68,12 @@ def main():
     r = subprocess.run([sys.executable, __file__, "--inside"], env=env, timeout=180)
     if r.returncode:
         bad.append(f"внутри: код {r.returncode}")
+    # как у поставивших через ustanovit.sh: с PYTHONSAFEPATH=1 загрузчик не находил flow.py и песни с YouTube не играли
+    r = subprocess.run([sys.executable, "-u", str(ROOT / "nota/loader.py")], env={k: v for k, v in env.items() if k != "PYTHONPATH"},
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    print("ок    " if not r.returncode else "ПЛОХО ", "загрузчик запускается", r.stderr[-1500:])
+    if r.returncode:
+        bad.append("загрузчик")
     log = out / "okno.log"
     with open(log, "w") as f:
         w = subprocess.Popen([sys.executable, "-m", "nota.qt"], env=env, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT)

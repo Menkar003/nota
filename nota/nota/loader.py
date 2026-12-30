@@ -510,6 +510,7 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # PYTHONSAFEPATH=1 (zapusk.sh) её убирает
     if sys.platform == "win32":
         import win  # noqa: F401 — соседний файл: без чёрных окошек и с терпением к антивирусу
     from flow import BLOCK, Flow, Server  # noqa: F401
