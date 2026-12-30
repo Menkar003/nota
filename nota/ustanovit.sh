@@ -1,11 +1,15 @@
 #!/bin/bash
 # Установщик ноты для Fedora, Ubuntu, Debian, Mint, Arch, Manjaro, openSUSE и похожих. На NixOS — см. README
 #   bash ustanovit.sh            поставить или обновить
+#   bash ustanovit.sh --files    то же, но сразу со своей музыкой с диска (потом это меняется во «Внешнем виде»)
 #   bash ustanovit.sh --udalit   удалить (вход, настройки и кэш остаются, если не добавить --vsyo)
 set -euo pipefail
+export PYTHONSAFEPATH=1          # python не должен брать модули из папки, в которой его запустили: там может лежать чужой pip.py
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# две ноты, один установщик: nota-ytm — только YouTube Music, nota — ещё и свои файлы
-if [ -f "$HERE/nota_start.py" ]; then N=nota-ytm; CMD=nota-ytm; TITLE="nota YouTube"; else N=nota; CMD=nota-qt; TITLE=nota; fi
+# код один, имён два: nota-ytm — открывается с YouTube Music, nota — со своей музыкой. Папки и команды у них разные, могут стоять рядом
+FILES=; case "${1:-}" in files | --files) FILES=1; shift ;; esac
+[ "$(cat "$HERE/name.txt" 2>/dev/null)" != nota ] || FILES=1          # запущен из уже поставленной ноты
+if [ -z "$FILES" ]; then N=nota-ytm; CMD=nota-ytm; TITLE="nota YouTube"; else N=nota; CMD=nota-qt; TITLE=nota; fi
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}; ROOT=$DATA/$N; APP=$ROOT/ustanovka; BIN=$HOME/.local/bin/$CMD
 DESK=$DATA/applications/$CMD.desktop; LINKS=$DATA/applications/$N-links.desktop; ICON=$DATA/icons/hicolor/scalable/apps/$N.svg
 L=${NOTA_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}}; case ${L:0:2} in ru | be | kk) L=ru ;; uk) L=uk ;; *) L=en ;; esac
@@ -18,7 +22,7 @@ die() { printf '\033[1;31m%s\033[0m %s\n' "$(t 'Не вышло:' 'Не вийш
 if [ -e "$BIN" ] && [ "$(readlink "$BIN")" != "$APP/zapusk.sh" ]; then die "$(t "$BIN уже есть, и поставил его не я. Убери его и запусти ещё раз." "$BIN вже є, і поставив його не я. Прибери його й запусти ще раз." "$BIN already exists and wasn't put there by this installer. Move it away and run again.")"; fi
 if [ "${1:-}" = --udalit ] || [ "${1:-}" = --remove ]; then
 	[ -x "$BIN" ] && "$BIN" --links off >/dev/null 2>&1 || true
-	rm -rf "$APP" "$APP.novaya" "$APP.staraya" "$ROOT/app" "$ROOT/ytdlp" "$ROOT/ytdlp.novaya"; rm -f "$BIN" "$DESK" "$LINKS" "$ICON"
+	rm -rf "$APP" "$APP.novaya" "$APP.staraya" "$ROOT/znachok" "$ROOT/app" "$ROOT/ytdlp" "$ROOT/ytdlp.novaya"; rm -f "$BIN" "$DESK" "$LINKS" "$ICON"
 	if [ "${2:-}" = --vsyo ] || [ "${2:-}" = --all ]; then rm -rf "$ROOT" "${XDG_CONFIG_HOME:-$HOME/.config}/$N" "${XDG_CACHE_HOME:-$HOME/.cache}/$N" "${XDG_STATE_HOME:-$HOME/.local/state}/$N"; fi
 	say "$(t "Нота удалена. Системные mpv и ffmpeg остались: ими могут пользоваться другие программы." "Ноту видалено. Системні mpv та ffmpeg залишились: ними можуть користуватися інші програми." "nota is removed. The system's mpv and ffmpeg stay: other apps may be using them.")"; exit 0
 fi
@@ -69,13 +73,15 @@ P=$(py) || die "$(t "нужен python от 3.11 до 3.15, а есть $(python
 say "$(t "Качаю библиотеки (около 350 МБ, один раз)" "Завантажую бібліотеки (близько 350 МБ, один раз)" "Downloading libraries (about 350 MB, once)")"
 rm -rf "$APP.novaya"; mkdir -p "$APP.novaya" "$(dirname "$BIN")" "$(dirname "$DESK")" "$(dirname "$ICON")"
 trap 'rm -rf "$APP.novaya"' EXIT
-cp -r "$HERE/nota" "$HERE/icon" "$APP.novaya/"; [ $N = nota ] || cp "$HERE/nota_start.py" "$APP.novaya/"; cp "$HERE/ustanovit.sh" "$APP.novaya/"
+cp -r "$HERE/nota" "$HERE/icon" "$APP.novaya/"; cp "$HERE/nota_start.py" "$HERE/ustanovit.sh" "$APP.novaya/"; echo $N > "$APP.novaya/name.txt"
 $P -m venv "$APP.novaya/venv" || die "$(t "python не смог создать свою папку (venv)" "python не зміг створити свою теку (venv)" "python couldn't create its folder (venv)")"
 V=$APP.novaya/venv
-"$V/bin/python" -m pip install -q --disable-pip-version-check --retries 10 --timeout 60 --only-binary :all: \
-	"PySide6==6.12.1" numpy pillow mutagen rich dbus-fast ytmusicapi cryptography secretstorage "yt-dlp[default,deno]" $([ $N = nota ] && echo textual textual-image) || die "$(t "библиотеки не скачались. Проверь интернет и запусти ещё раз." "бібліотеки не завантажились. Перевір інтернет і запусти ще раз." "the libraries didn't download. Check your connection and run it again.")"
-Q=$(echo "$V"/lib/python3*/site-packages/PySide6)                    # браузер внутри Qt ноте не нужен, а это полгигабайта
-rm -rf "$Q"/Qt/lib/libQt6WebEngine* "$Q"/Qt/libexec/QtWebEngineProcess "$Q"/Qt/resources/qtwebengine* "$Q"/Qt/resources/v8_context* "$Q"/Qt/translations/qtwebengine_locales "$Q"/QtWebEngine* "$Q"/Qt/qml/QtWebEngine
+# потолок версий — чтобы завтрашняя несовместимая библиотека не сломала установку; yt-dlp без потолка: ему надо поспевать за YouTube
+pip() { "$V/bin/python" -m pip install -q --disable-pip-version-check --retries 10 --timeout 60 --only-binary :all: "$@"; }
+{ pip --upgrade "pip>=26.2" && pip "PySide6==6.12.1" "numpy<3" "pillow<14" "mutagen<2" "rich<16" "dbus-fast<6" "ytmusicapi<2" "cryptography<52" "secretstorage<4" "yt-dlp[default,deno]"; } || die "$(t "библиотеки не скачались. Проверь интернет и запусти ещё раз." "бібліотеки не завантажились. Перевір інтернет і запусти ще раз." "the libraries didn't download. Check your connection and run it again.")"
+for Q in "$V"/lib*/python3*/site-packages/PySide6; do                    # браузер внутри Qt ноте не нужен, а это полгигабайта; на Fedora он в lib64
+	rm -rf "$Q"/Qt/lib/libQt6WebEngine* "$Q"/Qt/libexec/QtWebEngineProcess "$Q"/Qt/resources/qtwebengine* "$Q"/Qt/resources/v8_context* "$Q"/Qt/translations/qtwebengine_locales "$Q"/QtWebEngine* "$Q"/Qt/qml/QtWebEngine
+done
 cat > "$APP.novaya/ytdlp.py" <<'PY'
 """Свежий yt-dlp: YouTube меняется, и старый перестаёт играть. Раз в сутки качает новый в сторону, встаёт он при следующем запуске."""
 import json, os, re, shutil, subprocess, sys, time, urllib.request
@@ -99,19 +105,20 @@ PY
 cat > "$APP.novaya/zapusk.sh" <<'SH'
 #!/bin/bash
 A=$(cd "$(dirname "$(readlink -f "$0")")" && pwd); R=$(dirname "$A"); PY=$A/venv/bin/python
+export PYTHONSAFEPATH=1          # не брать модули из текущей папки
 case "${1:-}" in
 --udalit | --remove) exec bash "$A/ustanovit.sh" "$@" ;;
 --link | --links) ;;
 *)
 	if [ -d "$R/ytdlp.novaya" ]; then rm -rf "$R/ytdlp"; mv "$R/ytdlp.novaya" "$R/ytdlp"; fi
-	[ "${NOTA_UPDATE:-1}" = 0 ] || (sleep 20; [ -d "$R/ytdlp" ] && export PYTHONPATH="$R/ytdlp"; exec "$PY" "$A/ytdlp.py" "$R") >/dev/null 2>&1 &
+	# двойные скобки: проверка не остаётся «ребёнком» ноты и не висит потом зомби
+	[ "${NOTA_UPDATE:-1}" = 0 ] || ( (sleep 20; [ -d "$R/ytdlp" ] && export PYTHONPATH="$R/ytdlp"; exec "$PY" "$A/ytdlp.py" "$R") >/dev/null 2>&1 & )
 	;;
 esac
 [ -d "$R/ytdlp" ] && export PYTHONPATH="$R/ytdlp${PYTHONPATH:+:$PYTHONPATH}"
 export PATH="$A/venv/bin:$PATH" NOTA_USTANOVKA=1
-[ ! -f "$A/nota_start.py" ] || exec "$PY" -u "$A/nota_start.py" "$@"
-export PYTHONPATH="$A${PYTHONPATH:+:$PYTHONPATH}"
-exec "$PY" -P -u -m nota.qt "$@"
+export NOTA_NAME=$(cat "$A/name.txt")
+exec "$PY" -u "$A/nota_start.py" "$@"
 SH
 chmod +x "$APP.novaya/zapusk.sh"
 PATH="$V/bin:$PATH" "$V/bin/python" -c "import PySide6.QtQuick, PySide6.QtMultimedia, numpy, PIL, mutagen, rich, dbus_fast, ytmusicapi, cryptography, yt_dlp, yt_dlp_ejs, secretstorage" || die "$(t "библиотеки скачались, но не открываются (ошибка выше). Скинь её в чат." "бібліотеки завантажились, але не відкриваються (помилка вище). Скинь її в чат." "the libraries downloaded but don't load (error above). Please report it.")"
@@ -124,5 +131,4 @@ printf '[Desktop Entry]\nType=Application\nName=%s\nComment=Music player\nCommen
 printf '[Desktop Entry]\nType=Application\nName=nota — links\nName[ru]=nota — ссылки\nName[uk]=nota — посилання\nNoDisplay=true\nExec="%s" --link %%u\n' "$BIN" > "$LINKS"
 command -v update-desktop-database >/dev/null && update-desktop-database -q "$DATA/applications" || true
 say "$(t "Готово! Нота в меню программ: «$TITLE». Из терминала: $BIN" "Готово! Нота в меню програм: «$TITLE». З термінала: $BIN" "Done! Find “$TITLE” in your app menu. From a terminal: $BIN")"
-if [ $N = nota ]; then say "$(t "Обновить: запусти установку ещё раз. Удалить: $BIN --udalit" "Оновити: запусти встановлення ще раз. Видалити: $BIN --remove" "To update, run the install again. To remove: $BIN --remove")"
-else say "$(t "Новые версии приходят сами. Удалить: $BIN --udalit" "Нові версії приходять самі. Видалити: $BIN --remove" "New versions arrive by themselves. To remove: $BIN --remove")"; fi
+say "$(t "Новые версии приходят сами. Удалить: $BIN --udalit" "Нові версії приходять самі. Видалити: $BIN --remove" "New versions arrive by themselves. To remove: $BIN --remove")"

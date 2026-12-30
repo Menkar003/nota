@@ -8,8 +8,9 @@ from pathlib import Path
 from dbus_fast import Variant
 from dbus_fast.aio import MessageBus
 from dbus_fast.service import PropertyAccess, ServiceInterface, dbus_property, method, signal
+from . import kind
 
-ART = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "nota" / "mpris-art"
+ART = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / kind.NAME / "mpris-art"
 NAME = "org.mpris.MediaPlayer2.nota"
 PATH = "/org/mpris/MediaPlayer2"
 NO_TRACK = "/org/mpris/MediaPlayer2/TrackList/NoTrack"
@@ -22,7 +23,7 @@ class Root(ServiceInterface):
 
     @method()
     def Raise(self):
-        pass
+        self.app.call_later(self.app.action_raise)
 
     @method()
     def Quit(self):
@@ -34,7 +35,7 @@ class Root(ServiceInterface):
 
     @dbus_property(access=PropertyAccess.READ)
     def CanRaise(self) -> "b":
-        return False
+        return True
 
     @dbus_property(access=PropertyAccess.READ)
     def HasTrackList(self) -> "b":
@@ -46,7 +47,7 @@ class Root(ServiceInterface):
 
     @dbus_property(access=PropertyAccess.READ)
     def DesktopEntry(self) -> "s":
-        return "nota"  # значок и имя берутся из nota.desktop
+        return kind.CMD  # значок и имя берутся из ярлыка
 
     @dbus_property(access=PropertyAccess.READ)
     def SupportedUriSchemes(self) -> "as":
@@ -55,6 +56,9 @@ class Root(ServiceInterface):
     @dbus_property(access=PropertyAccess.READ)
     def SupportedMimeTypes(self) -> "as":
         return ["audio/mpeg", "audio/flac", "audio/ogg"]
+
+
+LOOP = ("None", "Playlist", "Track")
 
 
 class Player(ServiceInterface):
@@ -127,6 +131,24 @@ class Player(ServiceInterface):
     def Volume(self, v: "d"):
         self.app.run_worker(self.app.mpv.cmd("set_property", "volume", max(0.0, min(v, 1.5)) * 100))
 
+    # повтор и «перемешать» — их кнопки есть у Medialine, у плеера в панели KDE и у playerctl
+    @dbus_property()
+    def LoopStatus(self) -> "s":
+        return LOOP[self.app.repeat]
+
+    @LoopStatus.setter
+    def LoopStatus(self, v: "s"):
+        if v in LOOP:
+            self.app.set_repeat(LOOP.index(v))
+
+    @dbus_property()
+    def Shuffle(self) -> "b":
+        return self.app.shuffled
+
+    @Shuffle.setter
+    def Shuffle(self, v: "b"):
+        self.app.set_shuffle(v)
+
     @dbus_property(access=PropertyAccess.READ)
     def Position(self) -> "x":
         return int(self.app.rel_pos() * 1e6)
@@ -175,6 +197,8 @@ class Mpris:
         self.root = Root(app)
         self.player = Player(app)
         self._last_status = None
+        self._modes = None
+        self._text = None      # (песня, её слова)
 
     async def start(self):
         try:
@@ -211,6 +235,8 @@ class Mpris:
             if not f.exists():
                 f.write_bytes(cover)
             meta["mpris:artUrl"] = Variant("s", f.as_uri())
+        if self._text and self._text[0] == idx:
+            meta["xesam:asText"] = Variant("s", self._text[1])
         self.player.meta = meta
         self._changed({"Metadata": meta, "PlaybackStatus": self.player.PlaybackStatus,
                        "CanSeek": True})
@@ -220,6 +246,26 @@ class Mpris:
         if st != self._last_status:
             self._last_status = st
             self._changed({"PlaybackStatus": st})
+
+    def modes_changed(self):
+        now = dict(LoopStatus=self.player.LoopStatus, Shuffle=self.player.Shuffle)
+        if now != self._modes:
+            self._modes = now
+            self._changed(now)
+
+    def text_changed(self, idx: int, text: str):
+        """Нашлись слова песни: дописать их к тому, что уже отдано."""
+        self._text = (idx, text) if text else None
+        meta = self.player.meta
+        if meta["mpris:trackid"].value != f"/org/nota/track/{idx}":
+            return             # о самой песне ещё не сказано — слова уйдут вместе с ней
+        had = meta.get("xesam:asText")
+        if (had.value if had else "") != text:
+            meta = {k: v for k, v in meta.items() if k != "xesam:asText"}
+            if text:
+                meta["xesam:asText"] = Variant("s", text)
+            self.player.meta = meta
+            self._changed({"Metadata": meta})
 
     def volume_changed(self):
         self._changed({"Volume": self.player.Volume})

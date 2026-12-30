@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Controls.Basic
 
 // «Внешний вид»: страница поверх песен. Слева настройки (каждый выбор нарисован), справа пример; всё меняется сразу.
@@ -12,7 +13,7 @@ FocusScope {
     readonly property var look: player.look
     signal closed
     signal keyPressed(var e)
-    function open() { before = player.look; samples = browser.samples(); browser.askLinks(); shown = true; pull(); flick.contentY = 0; forceActiveFocus() }
+    function open() { before = player.look; samples = browser.samples(); browser.askLinks(); player.loadIcons(); shown = true; pull(); flick.contentY = 0; forceActiveFocus() }
     function close() { if (!shown) return; shown = false; closed() }
     visible: opacity > 0
     enabled: shown
@@ -166,11 +167,12 @@ FocusScope {
     Item {
         id: top
         x: 28; y: 10; width: parent.width - 56; height: 44
-        Label { text: qsTr("Внешний вид"); font.pixelSize: 24; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+        Label { text: qsTr("Внешний вид"); font.pixelSize: 24; font.bold: true; anchors.verticalCenter: parent.verticalCenter; width: Math.max(0, parent.width - topBtns.width - 12); elide: Text.ElideRight }
         Row {
+            id: topBtns
             anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
             spacing: 8
-            Btn { label: qsTr("Вернуть как было"); enabled: JSON.stringify(box.look) !== JSON.stringify(box.before); onClicked: box.many(box.before) }
+            Btn { label: qsTr("Вернуть как было"); visible: enabled || box.width > 620; enabled: JSON.stringify(box.look) !== JSON.stringify(box.before); onClicked: box.many(box.before) }
             Btn { label: qsTr("Сбросить всё"); onClicked: { player.resetLook(); box.pull() } }
             Btn { label: qsTr("Готово"); onClicked: box.close() }
         }
@@ -378,6 +380,45 @@ FocusScope {
                 }
             }
 
+            Note { text: qsTr("Свечение спетых слов") }
+            Row {
+                spacing: 10
+                Repeater { model: [[qsTr("Нет"), "off"], [qsTr("Мягкое"), "soft"], [qsTr("Яркое"), "bright"]]
+                    Card { id: gcard; required property var modelData; objectName: "glow-" + modelData[1]; width: col.third; height: 46; on: box.look.glow === modelData[1]; onClicked: player.setLook("glow", modelData[1])
+                        Label { anchors.fill: parent; text: gcard.modelData[0]; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter } } }
+            }
+
+            Title { text: qsTr("Значок") }
+            Grid {
+                id: iconGrid
+                columns: col.width < 440 ? 3 : 5; spacing: 10
+                Repeater { model: [["classic", qsTr("Обычный")], ["red", qsTr("Красный")], ["orange", qsTr("Оранжевый")], ["green", qsTr("Зелёный")], ["blue", qsTr("Синий")],
+                                   ["pink", qsTr("Розовый")], ["light", qsTr("Светлый")], ["black", qsTr("Чёрный")], ["system", qsTr("Как в системе")]]
+                    Card { id: icard; required property var modelData; objectName: "icon-" + modelData[0]; width: (col.width - 10 * (iconGrid.columns - 1)) / iconGrid.columns; height: 96; on: player.icon === modelData[0]; onClicked: player.setIcon(modelData[0])
+                        Image { anchors { horizontalCenter: parent.horizontalCenter; top: parent.top }
+                            width: 52; height: 52; sourceSize: Qt.size(104, 104); source: player.iconPics[icard.modelData[0]] || ""; asynchronous: true; fillMode: Image.PreserveAspectFit }
+                        Label { anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: -3 }
+                            width: icard.width - 6; text: icard.modelData[1]; font.pixelSize: 12; elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter } } }
+            }
+            Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Меняется в доке и в списке программ, секунд через семь: окно при этом мигнёт. «Как в системе» берёт музыкальный значок из твоей темы, а если её нет — цвет системы.") }
+
+            Title { text: qsTr("Что в ноте") }
+            Row {
+                spacing: 10
+                Repeater { model: [["yt", qsTr("Только YouTube Music")], ["both", qsTr("И моя музыка тоже")]]
+                    Card { id: mcard; required property var modelData; objectName: "music-" + modelData[0]; width: (col.width - 10) / 2; height: 46
+                        on: (player.music === "yt") === (modelData[0] === "yt"); onClicked: if (!on) player.setMusic(modelData[0])
+                        Label { anchors.fill: parent; text: mcard.modelData[1]; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9 } } }
+            }
+            Note { visible: player.music !== "yt"; text: qsTr("При запуске открывать:") }
+            Row {
+                visible: player.music !== "yt"; spacing: 10
+                Repeater { model: [["both", "YouTube Music"], ["files", qsTr("Моя музыка")]]
+                    Card { id: ocard; required property var modelData; objectName: "first-" + modelData[0]; width: (col.width - 10) / 2; height: 46; on: player.music === modelData[0]; onClicked: player.setMusic(modelData[0])
+                        Label { anchors.fill: parent; text: ocard.modelData[1]; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter } } }
+            }
+            Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Моя музыка — файлы из папки «Музыка» на компьютере. Нота перезапустится сама, песня останется та же.") }
+
             Title { text: qsTr("Язык") }
             Row {
                 spacing: 10
@@ -387,15 +428,46 @@ FocusScope {
             }
             Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Нота перезапустится сама, песня останется та же.") }
 
-            Title { text: qsTr("Ссылки YouTube Music из Telegram и других программ") }
+            Title { text: qsTr("Песни с YouTube") }
             Row {
+                spacing: 10
+                Repeater { model: [[true, qsTr("Сохранять на компьютер")], [false, qsTr("Ничего не сохранять")]]
+                    Card { id: kcard; required property var modelData; objectName: "keep-" + modelData[0]; width: (col.width - 10) / 2; height: 46
+                        on: player.keepSongs === modelData[0]; onClicked: player.setKeepSongs(modelData[0])
+                        Label { anchors.fill: parent; text: kcard.modelData[1]; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9 } } }
+            }
+            Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Сохранённая песня в следующий раз включается сразу и без интернета, места уходит не больше 2 ГБ. «Ничего не сохранять» сотрёт и то, что уже скачано.") }
+
+            Title { text: qsTr("Клипы") }
+            Row {
+                spacing: 10
+                Repeater { model: [["auto", qsTr("Качество по интернету")], ["thrifty", qsTr("Экономно")], ["off", qsTr("Без клипов")]]
+                    Card { id: vcard; required property var modelData; objectName: "clips-" + modelData[0]; width: (col.width - 20) / 3; height: 46
+                        on: player.clip.how === modelData[0]; onClicked: player.clip.setHow(modelData[0])
+                        Label { anchors.fill: parent; text: vcard.modelData[1]; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9 } } }
+            }
+            Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Клипы на компьютер не сохраняются.") }
+
+            Title { text: qsTr("Табы для гитары (Songsterr)") }
+            Row {
+                spacing: 10
+                Card { objectName: "tabsOn"; width: (col.width - 10) / 2; height: 46; on: browser.tabsOn; onClicked: browser.setTabs(true)
+                    Label { anchors.fill: parent; text: qsTr("Показывать кнопки"); verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter } }
+                Card { objectName: "tabsOff"; width: (col.width - 10) / 2; height: 46; on: !browser.tabsOn; onClicked: browser.setTabs(false)
+                    Label { anchors.fill: parent; text: qsTr("Не нужно"); verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter } }
+            }
+            Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Табы откроются в браузере: у песни — по правой кнопке мыши, у исполнителя — кнопкой на его странице.") }
+
+            Title { visible: browser.canLinks; text: qsTr("Ссылки YouTube Music из Telegram и других программ") }
+            Row {
+                visible: browser.canLinks
                 spacing: 10
                 Card { objectName: "linksOn"; width: (col.width - 10) / 2; height: 46; on: browser.linksOn; onClicked: browser.setLinks(true)
                     Label { anchors.fill: parent; text: qsTr("Открывать в ноте"); verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter } }
                 Card { objectName: "linksOff"; width: (col.width - 10) / 2; height: 46; on: !browser.linksOn; onClicked: browser.setLinks(false)
                     Label { anchors.fill: parent; text: qsTr("В браузере"); verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter } }
             }
-            Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Остальные ссылки по-прежнему открывает твой браузер.") }
+            Note { visible: browser.canLinks; width: parent.width; wrapMode: Text.Wrap; text: qsTr("Остальные ссылки по-прежнему открывает твой браузер.") }
         }
     }
 
@@ -458,7 +530,12 @@ FocusScope {
                 spacing: 6
                 Repeater {
                     model: [qsTr("строка, что была"), "<font color='" + box.sung + qsTr("'>эту уже</font> поют"), qsTr("а эта следующая"), qsTr("и ещё одна")]
-                    Text { required property string modelData; required property int index
+                    Text { id: sample; required property string modelData; required property int index
+                        Loader { active: sample.index === 1 && box.look.glow !== "off"; anchors.fill: parent; z: -1
+                            sourceComponent: Text { textFormat: Text.StyledText; text: sample.modelData; color: "transparent"; font: sample.font; wrapMode: sample.wrapMode; horizontalAlignment: sample.horizontalAlignment
+                                layer.enabled: true
+                                layer.effect: MultiEffect { readonly property bool bright: box.look.glow === "bright"
+                                    blurEnabled: true; blur: 1; blurMax: bright ? 28 : 16; brightness: bright ? 0.35 : 0.1; opacity: bright ? 1 : 0.6 } } }
                         width: parent.width; wrapMode: Text.WordWrap; textFormat: Text.StyledText; text: modelData
                         horizontalAlignment: box.look.align === "center" ? Text.AlignHCenter : Text.AlignLeft
                         font.family: box.look.words; font.weight: index === 1 ? Font.ExtraBold : Font.Normal

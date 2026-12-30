@@ -19,7 +19,7 @@ WINE_HELPERS = {
     "steamerrorreporter.exe", "tabtip.exe", "winemenubuilder.exe", "mscorsvw.exe", "cmd.exe", "regedit.exe",
     "msiexec.exe", "iexplore.exe", "control.exe", "winecfg.exe", "uninstaller.exe", "wineconsole.exe",
 }
-EXTRA = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "nota" / "games.txt"
+EXTRA = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "nota" / "games.txt"      # модуль зовут и отдельно от ноты
 
 
 def _extra():
@@ -31,6 +31,8 @@ def _extra():
 
 def running() -> str:
     """Название найденной игры или пустая строка."""
+    if not hasattr(os, "getuid"):          # Windows: разборов там нет, проверять незачем
+        return ""
     extra = _extra()
     me = os.getuid()
     for pid in os.listdir("/proc"):

@@ -22,10 +22,10 @@ This is AI slop, sorry 🙏<br><sub>code, pictures and video made together with 
 
 | What | How |
 |---|---|
-| 🎤 **Karaoke lyrics** | light up letter by letter with the voice; click a line to jump there |
+| 🎤 **Karaoke lyrics** | light up letter by letter: exactly with the voice when word timing is known, approximately when it isn't; sung words glow; click a line to jump there |
 | 🎨 **Color from the cover** | buttons, background and lyrics adapt to every song |
 | 🌀 **Visualizer** | 29 scenes and 25 filters, all moving to the music |
-| 🎬 **Videos** | switch between the song and its video with one button |
+| 🎬 **Videos** | switch between the song and its video with one button; quality follows your connection, nothing is saved to your computer |
 | 📻 **Endless similar songs** | the album ends, the music doesn't; you can pick a mood |
 | 📚 **Your YouTube Music** | home, playlists, likes, library and history once you sign in |
 | 🔎 **Search** | tracks, videos and playlists, with past searches at hand |
@@ -53,7 +53,7 @@ This is AI slop, sorry 🙏<br><sub>code, pictures and video made together with 
 
 <div align="center"><img src="img/en/vid.webp" width="820" alt="Appearance"></div>
 
-Eight one-click themes, or set everything yourself: colors, background, fonts, corners, tile and lyrics size. The preview changes right away.
+Eight one-click themes, or set everything yourself: colors, background, fonts, corners, tile and lyrics size, glow, icon. The preview changes right away.
 
 ## Keyboard
 
@@ -76,12 +76,14 @@ curl -fsSL https://raw.githubusercontent.com/Menkar003/nota/main/install.sh | ba
 
 For **Fedora, Ubuntu 22.04+, Debian 12+, Arch, openSUSE Tumbleweed** and similar. Run it without sudo: it asks for the password itself if mpv or ffmpeg is missing. It downloads about 350 MB once and keeps everything in its own folder. To remove: `nota-ytm --remove`.
 
-There are two versions here:
+There is one app. What it opens with is up to you, and you can change it at any time in “Appearance” → “What's in nota”:
 
-| Version | What it plays | How to install |
+| nota | What it plays | How to install |
 |---|---|---|
-| **nota YouTube** (`nota-ytm`) | YouTube Music | the command above; updates itself |
-| **nota** (`nota-qt`) | YouTube Music and your own music files | the same command ending in `bash -s -- files`; run it again to update |
+| **nota YouTube** (`nota-ytm`) | opens with YouTube Music | the command above |
+| **nota** (`nota-qt`) | opens with your own music files, YouTube Music is next to them | the same command ending in `bash -s -- files` |
+
+Both update themselves. Their settings are separate, so you can keep both.
 
 **NixOS:** try it with `nix run github:Menkar003/nota`. To keep it, add the flake and the module:
 
@@ -95,6 +97,10 @@ nota.nixosModules.default
 To see your playlists and likes, sign in at music.youtube.com in your browser (Firefox works best), then click “Sign in to YouTube Music” in nota. It never asks for your password. Access to YouTube Music is unofficial: YouTube doesn't approve of it and may restrict the account.
 
 Windows and macOS are not supported yet.
+
+nota is free software: © 2026 Menkar003, [GPL-3.0](LICENSE). Use it, change it, share it; if you share a changed version, keep its code open too.
+
+Word timing comes from [Better Lyrics](https://better-lyrics.boidu.dev/) and LRCMux (`api.lrcmux.dev`): nota sends them the artist, title, album and length of the song.
 
 Some visualizer effects are adapted from [lostjared/shaders](https://github.com/lostjared/shaders) by Jared Bruni ([MIT](licenses/lostjared-shaders-MIT.txt)).
 

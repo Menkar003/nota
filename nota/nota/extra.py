@@ -11,8 +11,9 @@ import os
 import re
 import time
 from pathlib import Path
+from .kind import NAME
 
-CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "nota" / "lyrics-extra"
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / NAME / "lyrics-extra"
 MIN_AGREE = 0.60      # Qwen и Whisper услышали одно и то же (30 песен, 2026-12-25: выше — ошибка слов ~17 %)
 LINE_AGREE = 0.40     # строка, где модели разошлись сильнее, выбрасывается
 

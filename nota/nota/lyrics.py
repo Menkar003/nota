@@ -16,13 +16,16 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import mutagen
+from .net import fetch_json
 
-CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "nota" / "lyrics"
+import mutagen
+from .kind import NAME
+
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / NAME / "lyrics"
 MISS_RETRY = 7 * 24 * 3600  # «не нашлось» переспрашиваем через неделю
 UA = "nota/0.4 (local terminal music player)"
 
-_TIME = re.compile(r"\[(\d+):(\d+(?:[.:]\d+)?)\]")
+_TIME = re.compile(r"\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,6})?)\]")      # длина ограничена: число из 400 цифр роняло разбор
 
 
 @dataclass
@@ -32,7 +35,8 @@ class Lyrics:
     source: str = ""
     instrumental: bool = False
     chars: list | None = None   # время каждой буквы (сотые секунды) по строкам lines; [] — у строки нет
-    tag: str = ""               # чем поставлено время: manual / ok / keep / shift / low (nota/align.py)
+    tag: str = ""               # чем поставлено время: manual / ok / keep / shift / low (nota/align.py), words (nota/words.py)
+    asking: bool = False        # время слов ещё спрашивают у сайта
 
     def index_at(self, pos: float) -> int:
         """Номер текущей строки синхронного текста."""
@@ -47,7 +51,8 @@ class Lyrics:
 
 def parse(text: str) -> tuple[list[tuple[float | None, str]], bool]:
     lines, synced = [], False
-    for raw in text.replace("\r", "").split("\n"):
+    for raw in text[:400_000].replace("\r", "").split("\n")[:4000]:       # песен длиннее не бывает, а окно от таких встанет
+        raw = raw[:1000]
         stamps = _TIME.findall(raw)
         body = _TIME.sub("", raw).strip()
         if stamps:
@@ -148,15 +153,14 @@ def from_cache(path: str) -> tuple[bool, Lyrics | None]:
     f = _cache_file(path)
     try:
         d = json.loads(f.read_text())
-    except Exception:
+        if d.get("miss"):
+            return (time.time() - d.get("at", 0) < MISS_RETRY), None
+        m = d.get("match") or {}
+        if d.get("instrumental") or is_instrumental_name(m.get("track") or "", m.get("album") or ""):
+            return True, Lyrics([], False, "lrclib", instrumental=True)
+        return True, _make(d.get("synced") or d.get("plain") or "", "lrclib")
+    except Exception:  # noqa: BLE001 — записи нет или она испорчена: спросить заново
         return False, None
-    if d.get("miss"):
-        return (time.time() - d.get("at", 0) < MISS_RETRY), None
-    m = d.get("match") or {}
-    if d.get("instrumental") or is_instrumental_name(m.get("track") or "", m.get("album") or ""):
-        return True, Lyrics([], False, "lrclib", instrumental=True)
-    ly = _make(d.get("synced") or d.get("plain") or "", "lrclib")
-    return True, ly
 
 
 net_error = False   # последняя попытка не дошла до lrclib (нет сети / долго отвечал)
@@ -180,14 +184,12 @@ def _get(url: str):
                 if wait > 0:
                     time.sleep(wait)
                 _last_req = time.monotonic()
-        req = urllib.request.Request(url, headers={"User-Agent": UA})
         try:
-            with urllib.request.urlopen(req, timeout=tries[k]) as r:
-                return json.loads(r.read().decode())
+            return fetch_json(url, tries[k], {"User-Agent": UA})
         except urllib.error.HTTPError as e:
             if e.code == 429 and len(tries) < 8:
                 ra = e.headers.get("Retry-After") if e.headers else None
-                time.sleep(float(ra) if ra and ra.replace(".", "").isdigit() else 20)
+                time.sleep(min(float(ra), 60) if ra and re.fullmatch(r"\d{1,6}(\.\d+)?", ra) else 20)
                 if MIN_GAP:
                     MIN_GAP = min(MIN_GAP * 1.3, 4.0)
                 tries.append(20)
@@ -244,9 +246,7 @@ def _netease(artist: str, title: str, duration: float, plain: str | None):
     """music.163.com — запасная база. Берём, только если совпали название, исполнитель, длина (±4 с) и,
     когда текст уже есть, сами слова. Отвечает в том же виде, что lrclib."""
     def get(u):
-        r = urllib.request.Request(u, headers={"User-Agent": UA, "Referer": "https://music.163.com/"})
-        with urllib.request.urlopen(r, timeout=10) as f:
-            return json.loads(f.read().decode())
+        return fetch_json(u, 10, {"User-Agent": UA, "Referer": "https://music.163.com/"})
     na, nt = _norm(artist), _norm(title)
     if not na or not nt or not duration:
         return None
@@ -316,6 +316,12 @@ def fetch(path: str, artist: str, title: str, album: str, duration: float) -> Ly
             found = _netease(artist, title, duration, (found or {}).get("plainLyrics")) or found
         except Exception:  # noqa: BLE001
             pass
+    try:                                        # в кэш — только то, что разбирается, иначе ошибка осталась бы навсегда
+        ly = _make(found.get("syncedLyrics") or found.get("plainLyrics") or "", "lrclib") if found else None
+        no_voice = bool(found) and is_instrumental_name(found.get("trackName") or "", found.get("albumName") or "")
+    except Exception as e:  # noqa: BLE001
+        print("nota: слова не разобрались:", type(e).__name__, str(e)[:120])
+        found = None
     if not found:
         f.write_text(json.dumps({"miss": True, "at": time.time()}))
         return None
@@ -325,10 +331,9 @@ def fetch(path: str, artist: str, title: str, album: str, duration: float) -> Ly
          "match": {"artist": found.get("artistName"), "track": found.get("trackName"),
                    "album": found.get("albumName"), "dur": found.get("duration"), "id": found.get("id")}}
     f.write_text(json.dumps(d, ensure_ascii=False))
-    if (d["instrumental"] and not (d["synced"] or d["plain"])) or \
-            is_instrumental_name(d["match"]["track"] or "", d["match"]["album"] or ""):
+    if (d["instrumental"] and not (d["synced"] or d["plain"])) or no_voice:
         return Lyrics([], False, "lrclib", instrumental=True)
-    return _make(d["synced"] or d["plain"], "lrclib")
+    return ly
 
 
 def find_yt(uid: str, artist: str, title: str, album: str, duration: float, online=True) -> Lyrics | None:
@@ -356,7 +361,27 @@ def find_yt(uid: str, artist: str, title: str, album: str, duration: float, onli
 def find(path: str, artist: str, title: str, album: str, duration: float, online=True) -> Lyrics | None:
     """Текст, как его показывать: своя разметка → проверенное по голосу время → как есть."""
     raw = find_yt if path.startswith("yt:") else find_raw
-    return with_align(path, raw(path, artist, title, album, duration, online))
+    ly = raw(path, artist, title, album, duration, online)
+    got = with_align(path, ly)
+    return got if got and got.tag not in ("", "low") else with_words(path, ly, duration) or got
+
+
+def with_words(path: str, ly: Lyrics | None, duration: float) -> Lyrics | None:
+    """Время каждого слова с Better Lyrics (nota/words.py), если оно скачано и подходит к этой песне."""
+    if ly and ly.instrumental:
+        return None
+    from . import manual, words
+    texts, ref = body(ly) if ly and ly.lines else (None, None)
+    got = words.load(path, texts, ref, duration)
+    if not got:
+        return None
+    new = Lyrics(*got[:1], True, "words", chars=got[1], tag="words")
+    own = body(new)[0]
+    hand = manual.load(path, own)
+    if hand:
+        ch = [c for c, (_, s) in zip(got[1], got[0]) if s.strip()]
+        return Lyrics(list(zip(hand, own)), True, "manual", chars=[c if c and abs(c[0] / 100 - t) < 1 else [] for c, t in zip(ch, hand)], tag="manual")
+    return new
 
 
 def find_raw(path: str, artist: str, title: str, album: str, duration: float, online=True) -> Lyrics | None:

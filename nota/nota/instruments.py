@@ -24,10 +24,11 @@ from . import gamecheck
 from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
+from .kind import NAME
 
 ROOT = Path(__file__).resolve().parent.parent
 SEP_PY = ROOT / ".sep" / "bin" / "python"
-CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "nota" / "instr"
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / NAME / "instr"
 
 C_BASS, C_GTR, C_DRUM = "#ff9f43", "#4cc9d8", "#e056fd"
 C_DIM, C_STRING, C_FRET = "#2a2a3c", "#4a4a62", "#333348"

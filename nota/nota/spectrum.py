@@ -8,8 +8,11 @@ from __future__ import annotations
 import os
 import subprocess
 import threading
+import time
 
 import numpy as np
+
+from .win import IDLE, LOW
 
 RATE = 22050
 WIN = 2048
@@ -28,17 +31,17 @@ class Spectrum:
         self._edges = None
         self._peak = 1e-3
 
-    def load(self, path: str, start: float = 0.0, end: float = 0.0, done=None):
+    def load(self, path: str, start: float = 0.0, end: float = 0.0, done=None, part=None):
         """Раскладывает трек в фоне (низкий приоритет), старый результат сразу забывается.
         start/end — кусок большого файла (песня из .cue).
-        done(pcm) — позвать (в фоновом потоке), когда звук готов."""
+        done(pcm) — позвать (в фоновом потоке), когда звук готов; part(pcm) — и по дороге, раз в полсекунды (песня ещё качается)."""
         with self._lock:
             self._gen += 1
             gen = self._gen
             self.pcm = None
             self.path = path
             self.offset = start
-        threading.Thread(target=self._decode, args=(path, gen, start, end, done), daemon=True).start()
+        threading.Thread(target=self._decode, args=(path, gen, start, end, done, part), daemon=True).start()
 
     def clear(self):
         """Файла ещё нет: старый звук забыть."""
@@ -46,23 +49,40 @@ class Spectrum:
             self._gen += 1
             self.pcm = None
 
-    def _decode(self, path, gen, start=0.0, end=0.0, done=None):
+    def _decode(self, path, gen, start=0.0, end=0.0, done=None, part=None):
         cut = (["-ss", f"{start:.3f}"] if start else []) + (["-t", f"{end - start:.3f}"] if end else [])
         try:
-            out = subprocess.run(
-                ["nice", "-n", "19", "ionice", "-c3", "ffmpeg", "-v", "error", "-nostdin", *cut, "-i", path,
+            p = subprocess.Popen(
+                [*LOW, "ffmpeg", "-v", "error", "-nostdin", *cut, "-i", path,
                  "-vn", "-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"],
-                capture_output=True, timeout=300,
-            ).stdout
-        except Exception:
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=IDLE)
+        except OSError:
             return
-        pcm = np.frombuffer(out, dtype=np.int16)
+        pcm, n, odd, told = np.zeros(RATE * 240, np.int16), 0, b"", time.monotonic()
+        with p:
+            while data := p.stdout.read1(1 << 17):
+                if gen != self._gen:                 # уже другая песня
+                    p.kill()
+                    return
+                data = odd + data
+                odd = data[len(data) & ~1:]
+                new = np.frombuffer(data[:len(data) & ~1], np.int16)
+                if n + len(new) > len(pcm):
+                    pcm = np.concatenate([pcm, np.zeros(max(len(pcm), len(new)), np.int16)])
+                pcm[n:n + len(new)] = new
+                n += len(new)
+                if part and time.monotonic() - told > 0.5:
+                    self._put(gen, pcm[:n])
+                    part(pcm[:n])
+                    told = time.monotonic()
+        self._put(gen, pcm[:n].copy())
+        if done is not None:
+            done(pcm[:n])
+
+    def _put(self, gen, pcm):
         with self._lock:
             if gen == self._gen:
                 self.pcm = pcm
-                self._peak = 1e-3
-        if done is not None:
-            done(pcm)
 
     def _band_edges(self, n):
         if self._edges_for != n:
@@ -80,7 +100,7 @@ class Spectrum:
         edges = self._band_edges(n)
         pcm = self.pcm
         target = np.zeros(n)
-        if playing and pcm is not None and len(pcm) > WIN:
+        if playing and pcm is not None and WIN < len(pcm) > (pos - self.offset - 1) * RATE:         # дальше ещё не скачано
             i = int((pos - self.offset) * RATE)
             i = min(max(i, 0), len(pcm) - WIN)
             chunk = pcm[i:i + WIN].astype(np.float32) / 32768.0

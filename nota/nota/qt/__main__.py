@@ -1,8 +1,8 @@
 """nota в окне (Qt Quick).
 
-nota-qt                 — открыть библиотеку (если окно уже открыто — показать его)
-nota-qt файлы/папки     — играть их (в уже открытом окне, если оно есть)
-nota-qt --queue файлы   — добавить в очередь
+nota-ytm                 — открыть библиотеку (если окно уже открыто — показать его)
+nota-ytm файлы/папки     — играть их (в уже открытом окне, если оно есть)
+nota-ytm --queue файлы   — добавить в очередь
 """
 import json
 import os
@@ -11,8 +11,12 @@ import socket
 import sys
 from pathlib import Path
 
+from ..kind import CMD, NAME
+from ..win import WIN, ask, lock, pipe
+
 HERE = Path(__file__).resolve().parent
-CTL_SOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "nota-qt-ctl.sock")
+RUN = (os.environ.get("XDG_RUNTIME_DIR") or os.path.expanduser("~/.cache"))
+CTL_SOCK = pipe(CMD + "-ctl") if WIN else os.path.join(RUN, CMD + "-ctl.sock")
 
 
 def is_link(p: str) -> bool:
@@ -21,14 +25,17 @@ def is_link(p: str) -> bool:
 
 def send_to_running(paths, mode) -> bool:
     """Окно уже открыто — передать ему файлы (тот же протокол, что у консольной nota)."""
+    # строка JSON + перевод строки; закрывать запись нельзя — Qt сочтёт это разрывом и не ответит
+    data = json.dumps({"paths": [p if is_link(p) else os.path.abspath(p) for p in paths], "mode": mode,
+                       "token": os.environ.get("XDG_ACTIVATION_TOKEN", "")}).encode() + b"\n"
     try:
+        if WIN:
+            return ask(CTL_SOCK, data) == b"ok"
         s = socket.socket(socket.AF_UNIX)
         s.settimeout(1)
         s.connect(CTL_SOCK)        # окна нет — сразу отказ
         s.settimeout(15)           # окно есть, но ещё грузится — подождать ответа
-        # строка JSON + перевод строки; закрывать запись нельзя — Qt сочтёт это разрывом и не ответит
-        s.sendall(json.dumps({"paths": [p if is_link(p) else os.path.abspath(p) for p in paths], "mode": mode,
-                              "token": os.environ.get("XDG_ACTIVATION_TOKEN", "")}).encode() + b"\n")
+        s.sendall(data)
         ok = s.recv(16) == b"ok"
         s.close()
         return ok
@@ -36,8 +43,20 @@ def send_to_running(paths, mode) -> bool:
         return False
 
 
+def running() -> bool:
+    """Окно уже открыто (или открывается): замок занят."""
+    try:
+        with open(os.path.join(RUN, CMD + ".lock"), "a") as f:
+            lock(f)
+        return False
+    except OSError:
+        return True
+
+
 def few_arenas():
     """Каждый поток glibc заводит себе отдельный запас памяти и почти не отдаёт его. Двух на всех хватает."""
+    if WIN:
+        return
     try:
         import ctypes
         ctypes.CDLL(None).mallopt(-8, 2)            # M_ARENA_MAX
@@ -47,6 +66,8 @@ def few_arenas():
 
 def keep_lean(app, player):
     """Раз в минуту вернуть системе освобождённую память (обложки, ответы сети) — в стороне от окна."""
+    if WIN:
+        return
     import ctypes
     import threading
     from PySide6.QtCore import QTimer
@@ -70,25 +91,27 @@ def main():
         if not links.ours(args[1] if len(args) > 1 else ""):
             links.to_browser(args[1] if len(args) > 1 else "about:blank")
             sys.exit(1)
+        if not running():             # нота закрыта — ссылка открывается как обычно, в браузере
+            links.to_browser(args[1])
+            sys.exit(1)
         args = args[1:2]
     mode = "play"
     if args and args[0] == "--queue":
         mode, args = "queue", args[1:]
     # одно окно на всех: замок держит запущенное окно, пока живо
     global _LOCK
-    import fcntl
     import time
-    _LOCK = open(os.path.join(os.path.dirname(CTL_SOCK), "nota-qt.lock"), "w")
+    _LOCK = open(os.path.join(RUN, CMD + ".lock"), "w")
     deadline = time.monotonic() + 20
     while True:
         try:
-            fcntl.flock(_LOCK, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock(_LOCK)
             break                     # других окон нет — будем им
         except BlockingIOError:
             if send_to_running(args, mode if args else "raise"):
                 return                # отдали уже открытому окну
             if time.monotonic() > deadline:
-                print("nota-qt: окно уже открыто, но не отвечает", file=sys.stderr)
+                print("nota: окно уже открыто, но не отвечает", file=sys.stderr)
                 sys.exit(1)
             time.sleep(0.3)           # оно ещё запускается
 
@@ -97,17 +120,28 @@ def main():
     from PySide6.QtNetwork import QLocalServer
     from PySide6.QtQml import QQmlApplicationEngine
 
+    from .. import report, update
+    report.start()
+    print("nota-ytm: сборка", update.BUILD.get("build", "своя"))
+    update.begin()
     from .. import i18n
     from . import items, session
+    from .glide import Glide
     from .backend import Player, CoverProvider
     from .browse import Browser, ThumbProvider
-    from .mpris_qt import MprisQt
+    if WIN:
+        from .. import ytfresh
+        from .smtc import Smtc as MprisQt
+        if update.active():
+            ytfresh.begin(update.APP.parent)
+    else:
+        from .mpris_qt import MprisQt
 
     os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
     app = QGuiApplication(sys.argv[:1])
     i18n.install(app)
-    app.setApplicationName("nota")
-    app.setDesktopFileName("nota-qt")
+    app.setApplicationName(NAME)
+    app.setDesktopFileName(CMD)
     icon = HERE.parent.parent / "icon" / "nota.svg"
     if icon.exists():
         app.setWindowIcon(QIcon(str(icon)))
@@ -115,6 +149,7 @@ def main():
     # приём файлов от второго запуска / «Файлов»
     QLocalServer.removeServer(CTL_SOCK)
     server = QLocalServer()
+    server.setSocketOptions(QLocalServer.UserAccessOption)
     server.listen(CTL_SOCK)
 
     def on_conn():
@@ -124,9 +159,11 @@ def main():
         def done():
             try:
                 msg = json.loads(bytes(buf).split(b"\n")[0] or b"{}")
-            except ValueError:
+            except (ValueError, RecursionError):
                 msg = {}
-            for x in [x for x in msg.get("paths") or [] if is_link(x)]:
+            msg = msg if isinstance(msg, dict) else {}
+            msg["paths"] = [x for x in msg["paths"] if isinstance(x, str)] if isinstance(msg.get("paths"), list) else []
+            for x in [x for x in msg["paths"] if is_link(x)]:
                 msg["paths"].remove(x)
                 live["browser"].openLink(x) if "browser" in live else early.append((x, "link"))
             if msg.get("paths"):
@@ -135,7 +172,7 @@ def main():
                 else:
                     early.append((msg["paths"], msg.get("mode", "play")))
             if "root" in live:
-                if msg.get("token"):                 # разрешение выйти вперёд: иначе Wayland окно не поднимет
+                if isinstance(msg.get("token"), str) and msg["token"] and "\0" not in msg["token"]:                 # разрешение выйти вперёд: иначе Wayland окно не поднимет
                     os.environ["XDG_ACTIVATION_TOKEN"] = msg["token"]
                 live["root"].show()
                 live["root"].raise_()
@@ -145,8 +182,15 @@ def main():
             c.disconnectFromServer()
 
         def read():
+            if c.property("done"):
+                c.readAll()
+                return
             buf.extend(bytes(c.readAll()))
-            if b"\n" in buf and not c.property("done"):
+            if len(buf) > 1_000_000 and b"\n" not in buf[:1_000_000]:      # столько путей не бывает — не копить чужой мусор
+                c.setProperty("done", True)
+                buf.clear()
+                c.abort()
+            elif b"\n" in buf:
                 c.setProperty("done", True)
                 done()
         c.readyRead.connect(read)
@@ -183,6 +227,7 @@ def main():
             browser.openLink(x)
     player.window = root
     keep_lean(app, player)
+    glide = Glide(root)  # noqa: F841
 
     mpris = MprisQt(player)
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -192,7 +237,9 @@ def main():
     app.aboutToQuit.connect(player.close)
     app.aboutToQuit.connect(server.close)
     ret = app.exec()
+    update.done()          # открылась и закрылась сама — значит, рабочая
     del engine   # сначала окно, потом player — иначе QML ругается на пустой player
+    update.reopen()
     i18n.reopen()
     sys.exit(ret)
 

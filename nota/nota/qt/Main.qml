@@ -5,8 +5,10 @@ import Nota
 
 Window {
     id: win
-    width: 1400
-    height: 900
+    // в Windows окно больше экрана так и вылезет за край; в Linux его поджимает сам рабочий стол
+    readonly property bool onWin: Qt.platform.os === "windows"
+    width: onWin ? Math.min(1400, Screen.desktopAvailableWidth - 40) : 1400
+    height: onWin ? Math.min(900, Screen.desktopAvailableHeight - 40) : 900
     minimumWidth: 900
     minimumHeight: 640
     visible: true
@@ -26,6 +28,9 @@ Window {
     // «только визуализатор»: в zen панель внизу как в библиотеке (мини-обложка, название, полоса)
     readonly property bool vizFull: zenPage && (player.clip.on ? player.clip.isFull : player.view === "viz" && player.vizFull)
     readonly property bool bigBar: zenPage && !vizFull
+    property real pull: 0          // взмах вбок по тачпаду (Swipe.qml): -1…1, у края показывается стрелка
+    property bool swiped: false
+    readonly property bool noGlide: swiped || volArea.containsMouse || scrub.containsMouse       // громкость сама катиться не должна (glide.py)
     // 0 — панель библиотеки, 1 — панель zen; всё в ней плавно едет между двумя раскладками
     property real big: bigBar ? 1 : 0
     Behavior on big { NumberAnimation { duration: 340; easing.type: Easing.InOutCubic } }
@@ -214,6 +219,15 @@ Window {
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             onClicked: function (m) { if (m.button === Qt.RightButton) songMenu.openAt(this, m, "now", 0); else player.togglePage() }
         }
+        Swipe {     // тачпад: вверх — открыть zen, вниз — закрыть, вбок — другая песня
+            anchors.fill: parent
+            enabled: player.title !== "" && !player.tap
+            updown: true; far: 90
+            onGoUp: if (!win.zenPage) player.setPage("zen")
+            onGoDown: if (win.zenPage) player.setPage("library")
+            onGoLeft: player.next()
+            onGoRight: player.prev()
+        }
 
         Rectangle {
             anchors.fill: parent
@@ -282,7 +296,7 @@ Window {
                 scale: player.title ? win.mix(17 / 26, 1) : 14 / 26
                 width: Math.min(parent.width, zenView.rowRoom > 0 && win.zenPage ? Math.max(120, bar.width - 96 - zenView.rowRoom) : parent.width) / scale
                 height: implicitHeight * scale
-                text: player.title || (browser.loaded ? qsTr("Выбери альбом — клик по обложке, ▶ — сразу играть") : "")
+                text: player.title || (!browser.loaded ? "" : player.music === "files" ? qsTr("Выбери альбом — клик по обложке, ▶ — сразу играть") : qsTr("Нажми / и найди песню — за ней сами пойдут похожие"))
                 color: player.title ? "#ffffff" : "#8a8aa0"
                 font.family: win.fontName
                 font.pixelSize: 26
@@ -381,6 +395,25 @@ Window {
             anchors.rightMargin: 48
             y: win.mix(20, 58)
             spacing: 6
+            Item {     // табы этой песни на Songsterr — если включены во «Внешнем виде»
+                objectName: "tabsBtn"
+                width: 34; height: 34; anchors.verticalCenter: parent.verticalCenter
+                visible: player.title !== "" && browser.tabsOn
+                QIcon { anchors.centerIn: parent; kind: "pick"
+                    color: tbm.containsMouse ? "#ffffff" : "#c0c0d0"
+                    scale: tbm.pressed ? 0.85 : tbm.containsMouse ? 1.12 : 1
+                    Behavior on scale { NumberAnimation { duration: 120 } }
+                    Behavior on color { ColorAnimation { duration: 200 } } }
+                Text { textFormat: Text.PlainText;
+                    anchors.horizontalCenter: parent.horizontalCenter; y: -12
+                    text: qsTr("Табы  ↗")
+                    color: "#ffffff"; font.family: win.fontName; font.pixelSize: 12; font.bold: true
+                    opacity: tbm.containsMouse ? 1 : 0
+                    visible: opacity > 0
+                    Behavior on opacity { NumberAnimation { duration: 150 } }
+                }
+                MouseArea { id: tbm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.act("now", 0, "tabs") }
+            }
             Item {     // перемешать очередь; ещё раз — вернуть порядок
                 objectName: "shuffleBtn"
                 width: 34; height: 34; anchors.verticalCenter: parent.verticalCenter
@@ -453,7 +486,13 @@ Window {
                     anchors.margins: -8
                     cursorShape: Qt.PointingHandCursor
                     preventStealing: true
-                    onWheel: function (w) { player.setVolume(player.volume + (w.angleDelta.y > 0 ? 5 : -5)) }
+                    property real turned: 0          // тачпад шлёт крохи: шаг — когда набралось на щелчок колёсика
+                    onWheel: function (w) {
+                        if (turned * w.angleDelta.y < 0) turned = 0
+                        turned += w.angleDelta.y
+                        var k = Math.trunc(turned / 120); turned -= k * 120
+                        if (k !== 0) player.setVolume(player.volume + 5 * k)
+                    }
                     function aim(x) { player.setVolume(Math.round(Math.max(0, Math.min(1, (x - 8) / volBars.width)) * 100)) }
                     onPressed: function (m) { aim(m.x) }
                     onPositionChanged: function (m) { if (pressed) aim(m.x) }      // за край можно выйти: останется 0 или 100
@@ -561,8 +600,38 @@ Window {
                     onPressed: function (m) { player.seekTo((m.x - 8) / track.width * player.duration) }
                     onPositionChanged: function (m) { if (pressed) player.seekTo((m.x - 8) / track.width * player.duration) }
                 }
+                SideWheel {     // тачпад вбок по волне — мотать песню
+                    id: scrub
+                    anchors.fill: pma
+                    hoverEnabled: true
+                    property real want: -1
+                    onMoved: function (d) {
+                        if (want < 0) want = player.position
+                        want = Math.max(0, Math.min(player.duration - 1, want + d / track.width * player.duration))
+                        if (!scrubGo.running) scrubGo.start()
+                        scrubEnd.restart()
+                    }
+                    Timer { id: scrubGo; interval: 60; onTriggered: if (scrub.want >= 0) player.seekTo(scrub.want) }
+                    Timer { id: scrubEnd; interval: 300; onTriggered: scrub.want = -1 }
+                }
             }
         }
+    }
+
+    Rectangle {      // взмах вбок: стрелка у края, ярче — сработало
+        z: 4
+        readonly property bool toRight: win.pull > 0
+        property bool wasRight: true
+        onToRightChanged: if (win.pull !== 0) wasRight = toRight
+        width: 52; height: 52; radius: 26
+        x: wasRight ? -52 + 76 * opacity : parent.width - win.queueInset - 24 * opacity - 52 * opacity
+        y: (parent.height - win.barH - height) / 2
+        color: Math.abs(win.pull) >= 1 ? win.accent : "#e0202030"
+        border.color: "#40ffffff"
+        opacity: Math.min(1, Math.abs(win.pull) * 1.2)
+        visible: opacity > 0.05
+        Behavior on opacity { NumberAnimation { duration: 120 } }
+        Text { textFormat: Text.PlainText; anchors.centerIn: parent; anchors.verticalCenterOffset: -3; text: parent.wasRight ? "‹" : "›"; color: "#ffffff"; font.family: win.fontName; font.pixelSize: 34 }
     }
 
     // ---------- всплывающая подпись ----------
@@ -715,6 +784,8 @@ Window {
             e.accepted = true
             return
         }
+        // за клипом не видно ни диска с коробкой, ни (на всё окно) фона, волны и слов — их клавиши молчат, а не меняют всё втихую
+        if (win.zenPage && t && (player.clip.on && "rк".indexOf(t) >= 0 || player.clip.isFull && "iшvмfаkлtе".indexOf(t) >= 0)) { e.accepted = true; return }
         if (t === "?") help.open()
         else if (e.key === Qt.Key_Space) player.togglePause()
         else if (e.key === Qt.Key_Escape || e.key === Qt.Key_Backspace) {

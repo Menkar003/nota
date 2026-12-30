@@ -7,6 +7,16 @@ import QtQuick.Effects
 Item {
     id: lib
     property int barH: 110
+    // щипок по тачпаду — плитки крупнее или мельче, как в «Фото»
+    PinchHandler {
+        target: null
+        property real from: 210
+        onActiveChanged: if (active) from = player.look.tile
+        onActiveScaleChanged: {
+            var t = Math.round(from * activeScale / 15) * 15
+            if (active && Math.abs(t - player.look.tile) >= 15) player.setLooks({ tile: Math.max(140, Math.min(380, t)) })
+        }
+    }
     property real wholeW: width     // ширина окна вместе с очередью
     property real inset: 0         // сколько справа занято очередью (едет вместе с ней)
     property real queueW: 0        // сколько займёт открытая очередь; 0 — она ложится поверх
@@ -95,12 +105,17 @@ Item {
             anchors.topMargin: 12
             width: parent.width
             Repeater {
-                model: [[qsTr("Моя музыка"), "grid"], ["YouTube Music", "home"]].concat(browser.accountObj.state === "in" ? [[qsTr("Библиотека"), "library"], [qsTr("История"), "history"]] : [])
+                readonly property bool inside: browser.accountObj.state === "in"
+                readonly property var own: [[qsTr("Моя музыка"), "grid"]]
+                readonly property var tube: [["YouTube Music", "home"]]
+                model: browser.files ? (player.music === "both" ? tube.concat(own) : own.concat(tube)).concat(inside ? [[qsTr("Библиотека"), "library"], [qsTr("История"), "history"]] : [])
+                     : inside ? [[qsTr("Главная"), "home"], [qsTr("Библиотека"), "library"], [qsTr("История"), "history"]] : [[qsTr("Главная"), "home"], [qsTr("История"), "grid"]]
                 Rectangle {
                     id: nrow
                     required property var modelData
                     readonly property bool own: browser.pageId === "library" || browser.pageId === "history"
-                    readonly property bool sel: modelData[1] === "home" ? browser.yt && !own : modelData[1] === "grid" ? !browser.yt : browser.pageId === modelData[1]
+                    readonly property bool sel: browser.files && modelData[1] === "home" ? browser.yt && !own : browser.files && modelData[1] === "grid" ? !browser.yt
+                        : modelData[1] === "home" || modelData[1] === "grid" ? browser.view === modelData[1] : browser.pageId === modelData[1]
                     width: nav.width; height: 40
                     color: sel ? Qt.alpha(lib.accent, 0.22) : nm.containsMouse ? "#12ffffff" : "transparent"
                     Rectangle { width: 3; height: parent.height; color: lib.accent; visible: nrow.sel }
@@ -116,12 +131,12 @@ Item {
         ListView {   // плейлисты аккаунта; в «Моей музыке» на их месте исполнители
             id: lists
             objectName: "lists"
-            visible: browser.accountObj.state === "in" && browser.yt
+            visible: browser.accountObj.state === "in" && (browser.files ? browser.yt : browser.view !== "grid")
             anchors.top: nav.bottom
             anchors.topMargin: 10
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.bottom: accRow.top
+            anchors.bottom: updRow.visible ? updRow.top : accRow.top
             clip: true
             model: browser.listsModel
             header: Item {        // новый плейлист
@@ -161,10 +176,25 @@ Item {
                     onClicked: { var go = lib.focusContent; search.text = ""; browser.openList(lrow.index); go() } }
             }
         }
+        Rectangle {  // вышло обновление
+            id: updRow
+            objectName: "updRow"
+            readonly property string st: browser.updObj.state
+            visible: st !== ""
+            anchors.bottom: accRow.top; anchors.bottomMargin: 8
+            x: 12; width: parent.width - 24; height: 52; radius: 10 * player.round
+            color: st === "ready" ? (um.containsMouse ? Qt.lighter(lib.accent, 1.15) : lib.accent) : um.containsMouse ? "#ff3a3a4c" : "#ff2a2a38"
+            readonly property color ink: st === "ready" && lib.accent.hslLightness > 0.45 ? "#0c0c12" : "#ffffff"
+            Column {
+                anchors.verticalCenter: parent.verticalCenter; x: 14; width: parent.width - 24
+                Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: parent.parent.st === "ready" ? qsTr("Вышло обновление") : (browser.updObj.fromInstaller ? qsTr("Нужно обновить ноту") : qsTr("Пора обновить систему")); color: parent.parent.ink; font.family: lib.fontName; font.pixelSize: 14; font.bold: true }
+                Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: parent.parent.st === "ready" ? qsTr("Нажми, чтобы перезапустить") : qsTr("Иначе песни могут не играть"); color: parent.parent.ink; opacity: 0.8; font.family: lib.fontName; font.pixelSize: 12 }
+            }
+            MouseArea { id: um; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.updObj.click() }
+        }
         Rectangle {  // аккаунт
             id: accRow
             objectName: "accRow"
-            visible: browser.yt
             readonly property var acc: browser.accountObj
             anchors.bottom: reportBtn.top
             x: 12; width: parent.width - 24; height: 42; radius: 10 * player.round
@@ -185,17 +215,23 @@ Item {
             }
             MouseArea { id: am2; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: accBox.open() }
         }
-        Text { textFormat: Text.PlainText;       // низ колонки
+        Text { textFormat: Text.PlainText;       // репорт
             id: reportBtn
             anchors.bottom: parent.bottom
             x: 18
+            width: parent.width - 36 - lookT.implicitWidth - 10       // широкий шрифт — помельче, чтобы подписи не слиплись
+            fontSizeMode: Text.HorizontalFit; minimumPixelSize: 8
             height: 38
             verticalAlignment: Text.AlignVCenter
-            text: ""
+            text: qsTr("Сообщить")
+            color: rm.containsMouse ? "#ffffff" : "#8a8aa0"
+            font.family: lib.fontName; font.pixelSize: 13
+            MouseArea { id: rm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: reportBox.open() }
         }
 
         Text { textFormat: Text.PlainText;       // внешний вид
-            x: 18
+            id: lookT
+            anchors.right: parent.right; anchors.rightMargin: 18
             anchors.bottom: parent.bottom
             height: 38
             verticalAlignment: Text.AlignVCenter
@@ -207,12 +243,12 @@ Item {
 
         ListView {
             id: artists
-            visible: !browser.yt
+            visible: browser.files ? !browser.yt : !lists.visible
             anchors.top: nav.bottom
             anchors.topMargin: 10
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.bottom: reportBtn.top
+            anchors.bottom: updRow.visible ? updRow.top : accRow.top
             clip: true
             model: browser.artistsModel
             currentIndex: browser.artistRow
@@ -392,9 +428,10 @@ Item {
                 MouseArea { id: fm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.refresh() }
             }
             Repeater {
-                model: browser.view === "home" || browser.pageId === "library" || browser.pageId.startsWith("found:") ? [] : [[qsTr("▶  Играть"), "play"], [qsTr("Перемешать"), "shuffle"]]
+                model: browser.view === "home" || browser.pageId === "library" || browser.pageId.startsWith("found:") ? [] : [[qsTr("▶  Играть"), "play"], [qsTr("Перемешать"), "shuffle"]].concat(browser.tabsWho !== "" ? [[qsTr("Табы  ↗"), "tabs"]] : [])
                 Rectangle {
                     required property var modelData
+                    objectName: "head-" + modelData[1]
                     readonly property bool icon: head.tight && modelData[1] === "shuffle"
                     width: icon ? 44 : bt.implicitWidth + (head.tight ? 28 : 32)
                     height: 38
@@ -413,7 +450,8 @@ Item {
                         font.bold: true
                     }
                     MouseArea { id: hb; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                        onClicked: modelData[1] === "play" ? browser.playAll() : browser.shuffle() }
+                        onEntered: if (modelData[1] === "shuffle") browser.shuffleSoon()
+                        onClicked: modelData[1] === "play" ? browser.playAll() : modelData[1] === "tabs" ? browser.openTabs(browser.tabsWho) : browser.shuffle() }
                 }
             }
         }
@@ -437,6 +475,7 @@ Item {
     onInsetTargetChanged: grid.squeeze()
     GridView {
         id: grid
+        Swipe { parent: grid; z: -1; anchors.fill: parent; onGoRight: browser.back() }
         parent: gridBox
         opacity: lib.fade
         transform: Translate { y: lib.slide }
@@ -599,18 +638,7 @@ Item {
                     color: Qt.hsla(tile.hue, 0.6, 0.7, 1)
                     font.pixelSize: 64; scale: tile.s * 0.32 / 64       // не font.pixelSize от ширины: рывок, см. Pic в HomeView
                 }
-                Image {
-                    id: img
-                    anchors.fill: parent
-                    anchors.margins: 0
-                    source: tile.thumb
-                    asynchronous: true
-                    smooth: true
-                    mipmap: true
-                    fillMode: Image.PreserveAspectCrop
-                    opacity: status === Image.Ready ? 1 : 0
-                    Behavior on opacity { NumberAnimation { duration: 200 } }
-                }
+                Art { id: img; objectName: "tileArt"; anchors.fill: parent; radius: art.radius; source: tile.thumb }
                 Rectangle {   // рамка: играет / выбран клавишами
                     anchors.fill: parent
                     radius: 8 * player.round
@@ -780,7 +808,9 @@ Item {
                 visible: parent.st !== "choose"
                 text: parent.st === "in" ? (accBox.acc.handle ? accBox.acc.handle + "  ·  " : "") + qsTr("вход из ") + accBox.acc.browserName
                     : parent.st === "busy" ? qsTr("Читаю вход из ") + accBox.acc.browserName + "…"
-                    : accBox.found.length ? qsTr("Выбери браузер, где ты уже вошёл в music.youtube.com. Нота возьмёт вход оттуда, пароль ей не нужен.") : qsTr("Не нашёл ни одного браузера с профилем.") }
+                    : accBox.found.length ? qsTr("Выбери браузер, где ты уже вошёл в music.youtube.com. Нота возьмёт вход оттуда, пароль ей не нужен.") : accBox.acc.foxOnly ? qsTr("Нужен Firefox: войди в нём на music.youtube.com и открой это окошко снова.") : qsTr("Не нашёл ни одного браузера с профилем.") }
+            Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; visible: accBox.acc.foxOnly && parent.st === "out"; color: "#b4b4c6"; font.family: lib.fontName; font.pixelSize: 13
+                text: qsTr("В Windows это работает только с Firefox: Chrome, Edge и Brave не отдают вход другим программам.") }
             Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; visible: accBox.acc.error !== "" && parent.st === "out"; text: accBox.acc.error
                 color: "#ff9d8a"; font.family: lib.fontName; font.pixelSize: 13 }
             Repeater { model: parent.st === "out" ? accBox.found : []
@@ -793,9 +823,76 @@ Item {
         }
     }
 
+    // ---------- репорт ----------
+    Popup {
+        id: reportBox
+        objectName: "reportBox"
+        parent: lib
+        anchors.centerIn: parent
+        width: 460
+        padding: 22
+        modal: true
+        focus: true
+        background: Rectangle { radius: 12 * player.round; color: "#161620"; border.color: "#30ffffff" }
+        property string kind: "problem"
+        readonly property bool brief: kind === "idea" || kind === "other"      // журнал не нужен
+        readonly property var asks: ({ problem: qsTr("Что случилось? Можно пару слов"), idea: qsTr("Что добавить или поменять?"), complaint: qsTr("Что не нравится?"), other: qsTr("Пиши что угодно") })
+        onOpened: { kind = "problem"; words.text = ""; words.forceActiveFocus() }
+        onClosed: lib.focusContent()
+        function send() { player.report(words.text, kind); close() }
+        contentItem: Column {
+            spacing: 12
+            Text { textFormat: Text.PlainText; text: qsTr("Сообщить"); color: "#ffffff"; font.family: lib.fontName; font.pixelSize: 20; font.bold: true }
+            Flow {
+                width: parent.width; spacing: 8
+                Repeater {
+                    model: [["problem", qsTr("Проблема")], ["idea", qsTr("Предложение")], ["complaint", qsTr("Жалоба")], ["other", qsTr("Другое")]]
+                    Rectangle {
+                        required property var modelData
+                        readonly property bool on: reportBox.kind === modelData[0]
+                        objectName: "rkind-" + modelData[0]
+                        width: kt.implicitWidth + 24; height: 32; radius: 16 * player.round
+                        color: on ? lib.accent : km.containsMouse ? "#2c2c40" : "#20202e"
+                        Text { textFormat: Text.PlainText; id: kt; anchors.centerIn: parent; text: modelData[1]; color: parent.on ? "#0c0c12" : "#e0e0ee"
+                            font.family: lib.fontName; font.pixelSize: 13; font.bold: parent.on }
+                        MouseArea { id: km; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: { reportBox.kind = modelData[0]; words.forceActiveFocus() } }
+                    }
+                }
+            }
+            Rectangle {
+                width: parent.width; height: 96; radius: 8 * player.round; color: "#18ffffff"
+                border.color: words.activeFocus ? lib.accent : "#20ffffff"
+                TextArea { id: words; objectName: "reportWords"; anchors.fill: parent; wrapMode: TextArea.Wrap; color: "#ececf4"
+                    placeholderText: reportBox.asks[reportBox.kind]; placeholderTextColor: "#8a8aa0"
+                    font.family: lib.fontName; font.pixelSize: 14; background: null }
+            }
+            Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; color: "#9a9aac"; font.family: lib.fontName; font.pixelSize: 12
+                text: reportBox.brief ? qsTr("Соберу файл: твои слова и версия системы. Файл сам никуда не уходит — вставь его в чат.")
+                    : qsTr("Соберу файл: система, версии, что играло и журнал ноты. Пароли, куки и почта туда не попадают. Файл сам никуда не уходит — вставь его в чат.") }
+            Row {
+                anchors.right: parent.right
+                spacing: 10
+                Repeater {
+                    model: [[qsTr("Отмена"), false], [qsTr("Собрать"), true]]
+                    Rectangle {
+                        required property var modelData
+                        width: rt.implicitWidth + 32; height: 36; radius: 18 * player.round
+                        color: modelData[1] ? (rb.containsMouse ? Qt.lighter(lib.accent, 1.15) : lib.accent) : (rb.containsMouse ? "#2c2c40" : "#20202e")
+                        Text { textFormat: Text.PlainText; id: rt; anchors.centerIn: parent; text: modelData[0]; color: modelData[1] ? "#0c0c12" : "#e0e0ee"
+                            font.family: lib.fontName; font.pixelSize: 14; font.bold: true }
+                        MouseArea { id: rb; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: modelData[1] ? reportBox.send() : reportBox.close() }
+                    }
+                }
+            }
+        }
+    }
+
     // ---------- песни (альбом / поиск) ----------
     ListView {
         id: tracks
+        Swipe { parent: tracks; z: -1; anchors.fill: parent; onGoRight: browser.back() }
         visible: browser.view === "album" || browser.view === "search"
         opacity: lib.fade
         transform: Translate { y: lib.slide }
@@ -972,6 +1069,7 @@ Item {
             MouseArea {
                 id: rm
                 onContainsMouseChanged: {
+                    browser.hover(containsMouse ? trow.index : -1)
                     if (containsMouse) lib.hoverRow = trow.index
                     else if (lib.hoverRow === trow.index) lib.hoverRow = -1
                 }
@@ -1146,13 +1244,14 @@ Item {
         property string label
         property bool main: false
         signal clicked
+        signal near
         width: pt.implicitWidth + 32; height: 38; radius: 19 * player.round
         color: main ? (pm.containsMouse ? Qt.lighter(lib.accent, 1.15) : lib.accent) : (pm.containsMouse ? "#30ffffff" : "#14ffffff")
         border.width: main ? 0 : 1
         border.color: "#38ffffff"
         Text { textFormat: Text.PlainText; id: pt; anchors.centerIn: parent; text: pill.label; color: pill.main ? "#0c0c12" : "#ececf4"
             font.family: lib.fontName; font.pixelSize: 14; font.bold: true }
-        MouseArea { id: pm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: pill.clicked() }
+        MouseArea { id: pm; anchors.fill: parent; hoverEnabled: true; onEntered: pill.near(); cursorShape: Qt.PointingHandCursor; onClicked: pill.clicked() }
     }
     component BestCard: Item {
         id: card
@@ -1193,7 +1292,7 @@ Item {
                 visible: !card.album
                 spacing: 10
                 Pill { main: true; label: qsTr("▶  Играть"); onClicked: browser.playCard(false) }
-                Pill { label: qsTr("Перемешать"); onClicked: browser.playCard(true) }
+                Pill { label: qsTr("Перемешать"); onNear: browser.shuffleSoon(); onClicked: browser.playCard(true) }
             }
         }
         Row {
@@ -1204,7 +1303,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 10
             Pill { main: true; label: card.tight ? "▶" : qsTr("▶  Играть"); onClicked: browser.playCard(false) }
-            Pill { visible: !card.tight; label: qsTr("Перемешать"); onClicked: browser.playCard(true) }
+            Pill { visible: !card.tight; label: qsTr("Перемешать"); onNear: browser.shuffleSoon(); onClicked: browser.playCard(true) }
         }
         Column {     // три песни справа
             x: card.leftW

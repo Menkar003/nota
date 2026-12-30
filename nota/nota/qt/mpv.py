@@ -11,6 +11,9 @@ import signal
 from PySide6.QtCore import QObject, Signal, QTimer
 from PySide6.QtNetwork import QLocalSocket
 
+from ..kind import CMD, NAME
+from ..win import WIN, pipe, tie
+
 
 def _die_with_parent():
     """mpv умирает вместе с nota, даже если nota убили (prctl PR_SET_PDEATHSIG)."""
@@ -22,12 +25,12 @@ def _die_with_parent():
 
 class Mpv(QObject):
     event = Signal(dict)          # события mpv (end-file, property-change…)
-    WATCH = ["time-pos", "duration", "pause", "volume", "mute"]
+    WATCH = ["time-pos", "duration", "pause", "volume", "mute", "paused-for-cache"]
 
     def __init__(self, volume: float):
         super().__init__()
-        rt = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
-        self.sock_path = os.path.join(rt, f"nota-qt-mpv-{os.getpid()}.sock")
+        rt = (os.environ.get("XDG_RUNTIME_DIR") or os.path.expanduser("~/.cache"))
+        self.sock_path = pipe(f"{CMD}-mpv-{os.getpid()}") if WIN else os.path.join(rt, f"{CMD}-mpv-{os.getpid()}.sock")
         self.props: dict = {"volume": volume}
         self.proc = None
         self._pos_at = 0.0
@@ -39,21 +42,31 @@ class Mpv(QObject):
         self.start()
 
     def start(self):
-        if os.path.exists(self.sock_path):
+        if not WIN and os.path.exists(self.sock_path):
             os.unlink(self.sock_path)
         self.proc = subprocess.Popen(
             ["mpv", "--idle=yes", "--no-video", "--no-terminal", "--audio-display=no",
-             "--gapless-audio=weak", "--replaygain=album", "--audio-client-name=nota",
+             "--ytdl=no", "--access-references=no", "--load-unsafe-playlists=no", "--autoload-files=no",     # «песня» с плейлистом внутри не должна ходить по чужим адресам
+             "--network-timeout=150",          # песня ещё качается: сеть могла пропасть на минуту
+             "--gapless-audio=weak", "--replaygain=album", "--audio-client-name=" + NAME,
              f"--volume={self.props.get('volume', 100)}", f"--input-ipc-server={self.sock_path}"]
+            + (["--media-controls=no",                # кнопки Windows держит нота (smtc.py), а не mpv
+                "--audio-fallback-to-null=yes"] if WIN else [])      # колонок нет — играть молча, а не проскакивать песни
             + ([f"--ao={os.environ['NOTA_AO']}"] if os.environ.get("NOTA_AO") else []),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            preexec_fn=_die_with_parent)
+            **({} if WIN else {"preexec_fn": _die_with_parent}))
+        tie(self.proc)
         for _ in range(200):
-            if os.path.exists(self.sock_path):
+            if WIN:                          # канал не файл: проверить можно только подключением
+                self.sock.connectToServer(self.sock_path)
+                if self.sock.waitForConnected(50):
+                    break
+            elif os.path.exists(self.sock_path):
                 break
             time.sleep(0.02)
-        self.sock.connectToServer(self.sock_path)
-        self.sock.waitForConnected(2000)
+        if not WIN:
+            self.sock.connectToServer(self.sock_path)
+            self.sock.waitForConnected(2000)
         for i, p in enumerate(self.WATCH, 1):
             self.cmd("observe_property", i, p)
 
@@ -91,7 +104,7 @@ class Mpv(QObject):
         pos = self.props.get("time-pos")
         if pos is None:
             return 0.0
-        if self.props.get("pause"):
+        if self.props.get("pause") or self.props.get("paused-for-cache"):
             return pos
         return pos + min(time.monotonic() - self._pos_at, 0.5)
 
@@ -104,5 +117,5 @@ class Mpv(QObject):
                 self.proc.wait(2)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
-        if os.path.exists(self.sock_path):
+        if not WIN and os.path.exists(self.sock_path):
             os.unlink(self.sock_path)

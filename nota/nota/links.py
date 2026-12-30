@@ -3,8 +3,8 @@
 Система умеет отдавать ссылки только одной программе. Поэтому ею становится «разводящий»: music.youtube.com он отдаёт ноте,
 остальное — тому браузеру, что был раньше.
 
-nota --links on / off / status — включить, выключить, спросить
-nota --link АДРЕС — то, что вызывает система
+nota-ytm --links on / off / status — включить, выключить, спросить
+nota-ytm --link АДРЕС — то, что вызывает система
 """
 import os
 import re
@@ -12,10 +12,10 @@ import shlex
 import shutil
 import subprocess
 from pathlib import Path
+from .kind import CMD, NAME
 
-ID = "nota-links.desktop"
-CMD = "nota-qt"
-CONF = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "nota" / "browser"
+ID = f"{NAME}-links.desktop"
+CONF = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / NAME / "browser"
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
 SCHEMES = ("x-scheme-handler/https", "x-scheme-handler/http")
 

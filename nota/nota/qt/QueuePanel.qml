@@ -196,9 +196,9 @@ Rectangle {
             model: player.moods
             delegate: MoodChip { required property string modelData; required property int index; small: true; label: modelData; accent: qp.accent; fontName: qp.fontName
                 on: player.mood === modelData || (player.mood === "" && index === 0); onClicked: player.setMood(index === 0 ? "" : modelData) }
-            WheelHandler { acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                onWheel: function (w) { var d = w.angleDelta.y !== 0 ? w.angleDelta.y : w.angleDelta.x
-                    moodList.contentX = Math.max(-16, Math.min(Math.max(-16, moodList.contentWidth - moodList.width + 16), moodList.contentX - d)) } }
+            flickDeceleration: 700
+            SideWheel { parent: moodList; anchors.fill: parent; z: 1; plain: true
+                onMoved: function (d) { moodList.cancelFlick(); moodList.contentX = Math.max(-16, Math.min(Math.max(-16, moodList.contentWidth - moodList.width + 16), moodList.contentX - d)) } }
         }
     }
 

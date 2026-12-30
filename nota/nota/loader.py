@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -22,7 +23,8 @@ FORMATS = {
     "picture": "bestvideo[height<=720][vcodec^=avc1][protocol=https]/bestvideo[height<=720][protocol=https]/bestvideo[height<=720]",
 }
 FORMATS["picture-wide"] = FORMATS["picture"]
-CHUNK = 5 * 1024 ** 2
+CHUNK = 5 * 1024 ** 2              # делится на flow.BLOCK
+MOST = 3 * 1024 ** 3               # больше не бывает даже у часового клипа: не дать забить диск
 
 
 class Dropped(Exception):
@@ -50,9 +52,10 @@ class Loader:
             self._up()
 
     def _up(self):
+        from .win import python
         if self.proc is not None and self.proc.poll() is None:
             return
-        self.proc = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.proc = subprocess.Popen([python(), "-u", os.path.abspath(__file__)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
         threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
 
@@ -74,8 +77,19 @@ class Loader:
         self.proc.stdin.write(json.dumps(d) + "\n")
         self.proc.stdin.flush()
 
-    def get(self, vid, kind, to, alive, best="", have=False, cookie="", key=0, seen=None) -> dict:
-        """Скачать и вернуть {"format", "abr", "best", "formats", "said"}. best — куда положить звук Premium."""
+    def look(self, vid):
+        """Песню, похоже, сейчас нажмут: взять ссылку заранее."""
+        with self.lock:
+            try:
+                self._up()
+                self._send(dict(look=vid))
+            except OSError:
+                pass
+
+    def get(self, vid, kind, to="", alive=lambda: True, best="", have=False, cookie="", key=0, thrifty=False, began=None) -> dict:
+        """Скачать и вернуть {"format", "abr", "best", "formats", "said"}. best — куда положить звук Premium.
+
+        began получит {"began": адрес, "took", "height", …}, как только можно играть. Клип (picture) не кончается, пока alive()."""
         q: queue.Queue = queue.Queue()
         with self.lock:
             self._up()
@@ -83,7 +97,7 @@ class Loader:
             no = self.no
             self.asked[no] = q
             try:
-                self._send(dict(id=no, vid=vid, kind=kind, to=str(to), best=str(best), have=have, cookie=cookie, key=key))
+                self._send(dict(id=no, vid=vid, kind=kind, to=str(to), best=str(best), have=have, cookie=cookie, key=key, thrifty=thrifty))
             except OSError:
                 self.asked.pop(no, None)
                 raise Failed("загрузчик закрылся") from None
@@ -102,9 +116,9 @@ class Loader:
                     raise Dropped from None
                 if "error" in d:
                     raise Failed(d["error"], d.get("said", ""))
-                if "pct" in d:
-                    if seen:
-                        seen(d["pct"])
+                if "began" in d:
+                    if began:
+                        began(d)
                     continue
                 return d
         finally:
@@ -134,12 +148,28 @@ class _Quiet:
         self.said = self.said[-5:] + [str(s)[:220]]
 
 
-_local = threading.local()
+WAYS = {                           # на какой секунде какой способ пускать, если прежние молчат; не вышло — следующий сразу
+    "plain": ((0, "plain"), (2, "plain"), (4, "wide")),
+    "picture": ((0, "picture"), (3, "picture-wide")),
+    "rich": ((0, "rich"),),
+}
+_free: dict = {}                   # (вид, вход) → свободные сеансы yt-dlp
+_links: dict = {}                  # ссылки про запас: видео → Link
+_guard = threading.Lock()
+_answer = 0.0                      # за сколько секунд пришла прошлая ссылка
+_speed = 0.0                       # сколько байт в секунду шло в последнее время
+
+
+class Link:
+    """Ссылка на песню, взятая заранее (на строку навели мышь)."""
+
+    def __init__(self):
+        self.born, self.done, self.ydl, self.info = time.monotonic(), threading.Event(), None, None
 
 
 def _session(kind, cookie):
     import yt_dlp
-    opts = dict(quiet=True, noprogress=True, noplaylist=True, logger=_Quiet(), socket_timeout=15, format=FORMATS[kind])
+    opts = dict(quiet=True, noprogress=True, noplaylist=True, logger=_Quiet(), socket_timeout=10, format=FORMATS[kind])
     if kind in ("plain", "picture"):   # этот отвечает за полсекунды; обычный набор (wide) решает загадки и ждёт рекламу — секунд 7
         opts["extractor_args"] = {"youtube": {"player_client": ["visionos"]}}
     elif kind == "rich":
@@ -153,74 +183,255 @@ def _session(kind, cookie):
     return ydl
 
 
-def _ydl(job, new=False):
-    """Свой сеанс yt-dlp у каждого потока и вида загрузки."""
-    box = _local.__dict__.setdefault("ydl", {})
-    if new or box.get(job["kind"], (None,))[0] != job["key"]:
-        box[job["kind"]] = (job["key"], _session(job["kind"], job["cookie"]))
-    return box[job["kind"]][1]
+def _take(kind, key=0, cookie=""):
+    """Свободный сеанс; им пользуется только взявший, потом _give."""
+    with _guard:
+        for k in [k for k in _free if k[0] == kind and k[1] != key]:       # вход сменился
+            del _free[k]
+        if box := _free.get((kind, key)):
+            return box.pop()
+    ydl = _session(kind, cookie)
+    ydl.nota = (kind, key)
+    return ydl
 
 
-def _grab(job, alive, say) -> dict:
-    """Скачать файл целиком.
+def _give(ydl):
+    with _guard:
+        box = _free.setdefault(ydl.nota, [])
+        if len(box) < 4:
+            box.append(ydl)
+
+
+def _ask(vid, kind, key=0, cookie=""):
+    """→ (сеанс, что ответил YouTube). Сеанс, на котором не вышло, больше не берётся."""
+    if kind == "plain":
+        with _guard:
+            link = _links.pop(vid, None)
+        if link and time.monotonic() - link.born < 300 and link.done.wait(12) and link.info:
+            return link.ydl, link.info
+    ydl = _take(kind, key, cookie)
+    try:
+        return ydl, ydl.extract_info("https://music.youtube.com/watch?v=" + vid, download=False)
+    except Exception as e:
+        e.said = " | ".join(ydl.params["logger"].said)
+        raise
+
+
+def _ready_link(vid):
+    """Взять ссылку заранее; качать — только если песню нажмут."""
+    with _guard:
+        now = time.monotonic()
+        for v in [v for v, x in _links.items() if x.done.is_set() and now - x.born > 300]:
+            del _links[v]
+        if vid in _links or len(_links) > 30:
+            return
+        link = _links[vid] = Link()
+    try:
+        ydl = _take("plain")
+        link.info = ydl.extract_info("https://music.youtube.com/watch?v=" + vid, download=False)
+        link.ydl = ydl
+    except Exception:  # noqa: BLE001                # нажмут — попробует обычным путём
+        with _guard:
+            _links.pop(vid, None)
+    finally:
+        link.done.set()
+
+
+def _race(job, alive):
+    """Ссылка от того способа, который ответит первым."""
+    global _answer
+    q, ways, out, since, err = queue.Queue(), list(WAYS[job["kind"]]), 0, time.monotonic(), None
+    over = threading.Event()
+    slack = max(0.0, _answer * 1.8 - 2)           # сеть медленная и ответы всегда долгие — второй запрос её только займёт
+
+    def go(kind):
+        try:
+            got = _ask(job["vid"], kind, job["key"], job["cookie"])
+        except Exception as e:  # noqa: BLE001
+            q.put((None, e))
+            return
+        if over.is_set():
+            _give(got[0])
+        q.put((got, None))
+    try:
+        while True:
+            if ways and (not out or time.monotonic() - since >= ways[0][0] + (slack if out else 0)):
+                threading.Thread(target=go, args=(ways.pop(0)[1],), daemon=True).start()
+                out += 1
+            try:
+                got, e = q.get(timeout=0.1)
+            except queue.Empty:
+                if not alive():
+                    raise Dropped from None
+                continue
+            if got:
+                took = time.monotonic() - since
+                _answer = min(5.0, took) if job["kind"] == "plain" and took > 0.1 else _answer      # 0 — ссылка была про запас
+                return got
+            out, err = out - 1, e
+            if not ways and not out:
+                raise err
+    finally:
+        over.set()
+
+
+def _size(ydl, f) -> int:
+    from yt_dlp.networking import Request
+    n = int(f.get("filesize") or 0)
+    if not n and (m := re.search(r"[?&]clen=(\d+)", f["url"])):
+        n = int(m[1])
+    if not n:
+        with ydl.urlopen(Request(f["url"], headers={**(f.get("http_headers") or {}), "Range": "bytes=0-1"})) as r:
+            m = re.search(r"/(\d+)$", r.headers.get("Content-Range") or "")
+            n = int(m[1]) if m else 0
+    if not n:
+        raise Failed("размер файла неизвестен")
+    if n > MOST:
+        raise Failed("файл слишком большой")
+    return n
+
+
+def _films(info) -> list:
+    """Клип в разном качестве: от лучшего к худшему, по одному на высоту."""
+    out = {}
+    for f in info.get("formats") or []:
+        h = f.get("height") or 0
+        if f.get("acodec") == "none" and str(f.get("vcodec")).startswith("avc1") and f.get("protocol") == "https" and 200 < h <= 720:
+            if h not in out or (f.get("tbr") or 0) < (out[h].get("tbr") or 0):        # 60 кадров тяжелее, а разницы за словами не видно
+                out[h] = f
+    return [out[h] for h in sorted(out, reverse=True)] or [info]
+
+
+def _step(films, thrifty) -> int:
+    """С какого качества начать клип."""
+    if thrifty:
+        return next((i for i, f in enumerate(films) if (f.get("height") or 0) <= 360), len(films) - 1)
+    if not _speed:
+        return min(1, len(films) - 1)
+    return next((i for i, f in enumerate(films) if (f.get("tbr") or 1000) * 125 * 2 < _speed), len(films) - 1)
+
+
+def _grab(job, alive, say, server) -> dict:
+    """Скачать звук в файл или держать клип в памяти, пока его смотрят. Играть можно сразу: адрес уходит в began.
 
     YouTube случайно невзлюбит сеанс yt-dlp целиком: 403 на любую его ссылку, даже посреди песни,
     а соседний сеанс в ту же секунду качает (2026-12-28). Поэтому на 403 — новый сеанс, и дальше с того же места."""
+    global _speed
     from yt_dlp.networking import Request
     from yt_dlp.networking.exceptions import HTTPError, TransportError
-    ydl, vid = _ydl(job), job["vid"]
-    os.makedirs(os.path.dirname(job["to"]), exist_ok=True)
-    part = f"{job['to']}.{os.getpid()}.{job['id']}.part"
-    late, was = time.monotonic() + 25, None
+    from yt_dlp.utils import DownloadError
+    film = job["kind"] == "picture"
+    ydl = flow = info = None
+    part, last, fails, step, was = "", time.monotonic(), 0, -1, None
     try:
-        with open(part, "wb") as out:
-            while True:
-                if not alive():
-                    raise Dropped
-                info = ydl.extract_info("https://music.youtube.com/watch?v=" + vid, download=False)
-                best = str(info.get("format_id", "")).split("-")[0] in ("774", "141")
-                res = dict(format=str(info.get("format_id")), abr=float(info.get("abr") or 0), best=best, said=" | ".join(ydl.params["logger"].said),
-                           formats=sorted({str(f.get("format_id")) for f in info.get("formats") or [] if f.get("vcodec") == "none"}))
-                if job["kind"] == "rich" and not best and job["have"]:
-                    return res                       # лучше того, что есть, не дают — не качать
-                size = int(info.get("filesize") or 0)
-                if was != (info.get("format_id"), size) or not size:      # другой файл — сначала
-                    out.seek(0)
-                    out.truncate()
-                    was = (info.get("format_id"), size)
-                pause = float(info.get("available_at") or 0) - time.time()       # раньше срока ссылка закрыта
+        while True:
+            if not alive():
+                raise Dropped
+            try:
+                if info is None:                          # ссылки ещё нет или она закрылась
+                    t = time.monotonic()
+                    ydl, info = _race(job, alive)
+                    took = time.monotonic() - t
+                    if film:
+                        films = _films(info)
+                        step = _step(films, job["thrifty"]) if step < 0 else min(step, len(films) - 1)
+                        f = films[step]
+                    else:
+                        f = info
+                        if was:                           # посреди песни — тот же самый файл
+                            f = next((x for x in info.get("formats") or [] if x.get("format_id") == was[0]), info)
+                    best = str(f.get("format_id", "")).split("-")[0] in ("774", "141")
+                    res = dict(format=str(f.get("format_id")), abr=float(f.get("abr") or 0), best=best, said=" | ".join(ydl.params["logger"].said),
+                               formats=sorted({str(x.get("format_id")) for x in info.get("formats") or [] if x.get("vcodec") == "none"}))
+                    if job["kind"] == "rich" and not best and job["have"]:
+                        return res                        # лучше того, что есть, не дают — не качать
+                if flow is None or was != (f.get("format_id"), _size(ydl, f)):
+                    was = (f.get("format_id"), _size(ydl, f))
+                    old = flow
+                    if not film:
+                        os.makedirs(os.path.dirname(job["to"]), exist_ok=True)
+                        part = f"{job['to']}.{os.getpid()}.{job['id']}.part"
+                    flow = Flow(was[1], ("video/" if film else "audio/") + ("mp4" if f.get("ext") in ("mp4", "m4a") else "webm"), part)
+                    say(began=server.add(flow), took=round(took, 2), height=f.get("height") or 0, size=was[1], **res)
+                    slow, spent, came = False, 0.0, 0
+                    if old:                               # плеер сначала перейдёт на новый адрес
+                        threading.Timer(3, server.drop, (old,)).start()
+                pause = float(f.get("available_at") or 0) - time.time()          # раньше срока ссылка закрыта
                 if 0 < pause < 10:
                     time.sleep(pause)
-                head = dict(info.get("http_headers") or {})
-                pct = -1
-                try:
-                    while True:                 # кусками: один большой файл YouTube нарочно отдаёт со скоростью просмотра
-                        at = out.tell()
-                        head["Range"] = f"bytes={at}-" + (str(min(size, at + CHUNK) - 1) if size else "")
-                        with ydl.urlopen(Request(info["url"], headers=head)) as r:
-                            while data := r.read(1 << 18):
-                                out.write(data)
-                                late = max(late, time.monotonic() + 10)        # идёт — пусть идёт
-                                if size and pct != (pct := min(99, out.tell() * 100 // size)) and job["kind"].startswith("picture"):
-                                    say(pct=pct)
-                                if not alive():
-                                    raise Dropped
-                        if not size or out.tell() >= size or out.tell() == at:
-                            break
-                    if out.tell() and (not size or out.tell() == size):
-                        break
-                    raise TransportError("файл пришёл не целиком")
-                except (HTTPError, TransportError):
-                    if time.monotonic() > late:
-                        raise
-                    ydl = _ydl(job, True)
-        os.replace(part, job["best"] if best and job["best"] else job["to"])
-        return res
+                if slow:                                  # картинка не поспевает — качеством ниже
+                    slow, spent, came = False, 0.0, 0
+                    if step + 1 < len(films):
+                        step += 1
+                        f = films[step]
+                        continue
+                todo = flow.gap()
+                if todo is None:
+                    if not film:
+                        flow.finish(job["best"] if best and job["best"] else job["to"])
+                        return res
+                    with flow.cond:                       # впереди запас есть — ждать, пока досмотрят
+                        flow.cond.wait(0.3)
+                    last = time.monotonic()
+                    continue
+                if (film or not flow.asked) and server.hungry():       # сначала — то, что слушают
+                    time.sleep(0.05)
+                    last = time.monotonic()
+                    continue
+                i, at = todo[0], todo[0] * BLOCK
+                head = dict(f.get("http_headers") or {})
+                # кусками: один большой файл YouTube нарочно отдаёт со скоростью просмотра
+                head["Range"] = f"bytes={at}-{min(was[1], todo[1] * BLOCK, at + CHUNK) - 1}"
+                end = min(todo[1], i + CHUNK // BLOCK)
+                t, n = time.monotonic(), 0
+                with ydl.urlopen(Request(f["url"], headers=head)) as r:
+                    if r.status != 206 and i:
+                        raise TransportError("сервер не дал кусок")
+                    while i < end:
+                        want = min(BLOCK, was[1] - i * BLOCK)
+                        data = b""
+                        while len(data) < want and (more := r.read(want - len(data))):
+                            data += more
+                        if len(data) < want:
+                            raise TransportError("файл пришёл не целиком")
+                        flow.put(i, data)
+                        if film:                          # за последние 4 с пришло меньше, чем нужно картинке
+                            spent, came = spent + time.monotonic() - max(t, last), came + want
+                            if spent > 4:
+                                slow = came / spent < (f.get("tbr") or 0) * 125 * 1.1 and 0 <= flow.got.find(0, flow.need) < flow.need + 60
+                                spent, came = 0.0, 0
+                        i, n, last, fails = i + 1, n + want, time.monotonic(), 0
+                        if not alive():
+                            raise Dropped
+                        need = flow.need
+                        if (flow.asked and not flow.got[need] and not i <= need < i + 16) or slow or ((film or not flow.asked) and server.hungry()):
+                            break                         # плеер ушёл в другое место — качать там
+                if n > 1 << 18:
+                    now = n / max(0.001, time.monotonic() - t)
+                    _speed = now if not _speed else _speed * 0.6 + now * 0.4
+            except (HTTPError, TransportError, DownloadError) as e:
+                # начатую песню терпеть дольше: сеть могла пропасть на минуту
+                why = (getattr(e, "exc_info", None) or (0, None))[1]
+                net = not isinstance(e, DownloadError) or (isinstance(getattr(why, "cause", None), TransportError) and not isinstance(why.cause, HTTPError))
+                if time.monotonic() - last > (60 if flow else 12) or (flow is None and not net):
+                    raise
+                fails += 1
+                if isinstance(e, HTTPError) or fails > 2:
+                    info = None                           # сеанс не возвращаем: на нём не вышло
+                if fails > 1:
+                    time.sleep(min(2, fails * 0.3))
+    except BaseException:
+        if flow:
+            server.drop(flow)
+        raise
     finally:
-        try:
-            os.unlink(part)
-        except OSError:
-            pass
+        if info is not None:
+            _give(ydl)
+        if part:
+            try:
+                os.unlink(part)
+            except OSError:
+                pass
 
 
 def main():
@@ -236,15 +447,14 @@ def main():
     def run(job):
         no = job["id"]
         try:
-            say(no, **_grab(job, lambda: no not in dropped, lambda **d: say(no, **d)))
+            say(no, **_grab(job, lambda: no not in dropped, lambda **d: say(no, **d), server))
         except Dropped:
             say(no, error="не нужна")
         except Exception as e:  # noqa: BLE001
-            box = _local.__dict__.get("ydl", {}).pop(job["kind"], None)       # сеанс, на котором не вышло, больше не брать
-            say(no, error=str(e)[:400], said=" | ".join(box[1].params["logger"].said) if box else "")
+            say(no, error=str(e)[:400] or type(e).__name__, said=getattr(e, "said", ""))
         dropped.discard(no)
 
-    pool = ThreadPoolExecutor(4)
+    pool, server = ThreadPoolExecutor(8), Server()
 
     def warm():                                      # yt-dlp грузится долго — разбудить заранее
         import yt_dlp
@@ -254,11 +464,16 @@ def main():
         d = json.loads(line)
         if "drop" in d:
             dropped.add(d["drop"])
+        elif "look" in d:
+            pool.submit(_ready_link, d["look"])
         else:
             pool.submit(run, d)
     os._exit(0)
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":
+        import win  # noqa: F401 — соседний файл: без чёрных окошек и с терпением к антивирусу
+    from flow import BLOCK, Flow, Server  # noqa: F401
     sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != os.path.dirname(os.path.abspath(__file__))]     # соседние модули ноты сюда не нужны
     main()

@@ -4,13 +4,16 @@
 раз в 5 секунд, поэтому даже при отключении света теряется не больше пяти секунд.
 """
 import json
+import math
 import os
 import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer
 
-DIR = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "nota"
+from ..kind import FILES, NAME
+
+DIR = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / NAME
 
 
 def _write(f: Path, d: dict):
@@ -26,8 +29,10 @@ def _write(f: Path, d: dict):
 def read(folder: Path = DIR) -> dict | None:
     try:
         q = json.loads((folder / "queue.json").read_text())
-        if not q["order"] or len(q["mine"]) != len(q["order"]):
+        if not q["order"] or len(q["mine"]) != len(q["order"]) or not isinstance(q["mine"], list) or not all(isinstance(u, str) for u in q["order"]):
             return None
+        q["opos"], q["pos"] = int(q["opos"]), float(q["pos"])
+        q["auto"] = [u for u in q.get("auto") or [] if isinstance(u, str)]
     except Exception:
         return None
     try:
@@ -36,16 +41,22 @@ def read(folder: Path = DIR) -> dict | None:
             q["opos"], q["pos"] = int(p["opos"]), float(p["pos"])
     except Exception:
         pass
+    q["pos"] = q["pos"] if math.isfinite(q["pos"]) else 0.0
     return q
 
 
 def read_yt(folder: Path = DIR) -> list:
-    """Песни с YouTube из прошлого сеанса."""
+    """Песни с YouTube из прошлого сеанса — и из того, что был в другом виде ноты (со своей музыкой или без)."""
     from .. import ytm
-    try:
-        return [t for d in json.loads((folder / "youtube.json").read_text())["tracks"] if (t := ytm.load_track(d))]
-    except Exception:
-        return []
+    got = {}
+    for name in ("youtube.json", "library.json") if FILES else ("youtube.json",):
+        try:
+            for d in json.loads((folder / name).read_text())["tracks"]:
+                if t := ytm.load_track(d):
+                    got.setdefault(t.uid, t)
+        except Exception:  # noqa: BLE001 — такого файла нет или испорчен
+            pass
+    return list(got.values())
 
 
 def fit(q: dict, find) -> tuple[list, list, int, float] | None:
@@ -82,10 +93,10 @@ class Session(QObject):
         if not p.order or p.opos < 0:
             return
         try:
-            now = (list(p.order), list(p.mine), p.repeat_all, p.repeat_one, p.radio, p.yt_played)
+            now = (list(p.order), list(p.mine), p.repeat_all, p.repeat_one, p.radio, p.yt_played if FILES else len(p.index.kept))
             if now != self._was:
                 self.stamp = f"{time.time():.3f}"
-                _write(self.folder / "youtube.json", dict(tracks=p.index.dump_yt(p.order)))
+                _write(self.folder / ("youtube.json" if FILES else "library.json"), dict(tracks=p.index.dump_yt(p.order)) if FILES else p.index.dump(p.order))
                 _write(self.folder / "queue.json", dict(
                     stamp=self.stamp, order=[p.tracks[i].uid for i in p.order], mine=p.mine,
                     repeat=p.repeat_all, one=p.repeat_one, radio=p.radio, auto=[p.tracks[i].uid for i in p.auto if i in p.order], opos=p.opos, pos=0.0))

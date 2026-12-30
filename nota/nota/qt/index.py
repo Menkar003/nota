@@ -1,40 +1,33 @@
-"""Библиотека как в консольной nota: исполнители, альбомы, издания, коллекции.
+"""Библиотека окна: Index — файлы с диска (и песни с YouTube рядом), YtIndex — только YouTube Music, история включённого.
 
-Группировку не копируем: берём методы консольного приложения (Nota) как есть и вызываем их
-на этом объекте. Им нужны только данные; то, что в конце трогает экран терминала, здесь заглушки.
+self.tracks — всё, что видели за сеанс; self.kept — то, что в библиотеке.
 """
 from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import re
+from pathlib import Path
 
 from .. import library, ytm
-from ..app import Nota
-from ..albumgrid import THUMBS
+from ..kind import FILES, NAME
+from ..shelf import Shelf
 from ..i18n import T
 
-THUMB_PX = 320   # тот же размер и имя файла, что у консольной nota в kitty — кэш общий
+THUMB_PX = 320
+THUMBS = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / NAME / "covers"
+FILE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / NAME / "library.json"
 
 
-class _Dummy:
-    def __getattr__(self, name):
-        return lambda *a, **k: None
-
-
-class Index:
-    library_ready = Nota.library_ready
-    merge_typo_editions = Nota.merge_typo_editions
-    _distinct_labels = Nota._distinct_labels
-
+class Index(Shelf):
     def __init__(self, cfg: dict):
         self.cfg = cfg
         self.tracks: list[library.Track] = []
         self.queue: list[int] = []
         self.current = None
         self.marked: set = set()
-        self.pending_open: list = []
         self.kept: set = set()
         self.group_of: dict = {}
         self.coll_of: dict = {}
@@ -48,27 +41,12 @@ class Index:
         self.artist_kind: dict = {}
         self.artist_scene: dict = {}
         self.pics: dict = {}              # альбом с YouTube → адрес обложки
+        self.path_idx: dict = {}          # uid → номер
+        self.by_file: dict = {}
+        self.dupes = 0
+        self._new = None                  # прочитанная библиотека, ждёт adopt()
 
-    # заглушки того, что консольная nota делает с экраном
-    def set_status(self, *a):
-        pass
-
-    def fill_left(self):
-        pass
-
-    def fill_tracks(self, *a, **k):
-        pass
-
-    def open_paths(self, *a, **k):
-        pass
-
-    def action_toggle_grid(self):
-        pass
-
-    def query_one(self, *a, **k):
-        return _Dummy()
-
-    # ---------- загрузка (как load_library, но без потока Textual) ----------
+    # ---------- загрузка ----------
     def load(self, progress=None):
         cfg = self.cfg
         tracks = library.load(cfg["roots"], cfg["skip"], progress)
@@ -78,13 +56,23 @@ class Index:
         kept, dupes = library.dedupe(tracks)
         kept_paths = {t.uid for t in kept}
         tracks.sort(key=library.sort_key)
-        g = cfg.get("grid")
-        cfg["grid"] = False
-        try:
-            self.library_ready(tracks, dupes, kept_paths)
-        finally:
-            cfg["grid"] = g
-        self.dupes = dupes
+        new = Index(cfg)                  # в стороне: окно тем временем уже может играть песни с YouTube
+        new.library_ready(tracks, dupes, kept_paths)
+        self._new = new
+
+    def adopt(self):
+        """Прочитанное — в эту библиотеку, разом и из потока окна. Номера песен, что уже есть (с YouTube), остаются прежними."""
+        new, self._new = self._new, None
+        if new is None:
+            return
+        k, early = len(self.tracks), dict(self.path_idx)
+        many = lambda d: {x: [i + k for i in v] for x, v in d.items()}
+        self.tracks.extend(new.tracks)                     # тот же список: на него смотрит и плеер
+        d = {x: v for x, v in new.__dict__.items() if x not in ("cfg", "tracks", "pics", "current", "queue", "marked", "_new")}
+        d.update(path_idx={**{u: i + k for u, i in new.path_idx.items()}, **early}, kept={i + k for i in new.kept},
+                 group_of={i + k: v for i, v in new.group_of.items()}, coll_of={i + k: v for i, v in new.coll_of.items()},
+                 by_file=many(new.by_file), by_artist=many(new.by_artist), albums=many(new.albums), by_album=many(new.by_album))
+        self.__dict__.update(d)
 
     # ---------- песни с YouTube: лежат в tracks, но в саму библиотеку (kept, albums) не попадают ----------
     def is_yt(self, i) -> bool:
@@ -92,7 +80,7 @@ class Index:
 
     @property
     def adir(self):
-        """Папка альбома песни. Разбор библиотеки (Nota) ставит сюда свою функцию — у песен с YouTube папки нет, для них отдельно."""
+        """Папка альбома песни. Разбор библиотеки (Shelf) ставит сюда свою функцию — у песен с YouTube папки нет, для них отдельно."""
         own = self.__dict__.get("own_adir") or (lambda t: library.album_dir(t.path))
         return lambda t: "yt:" + (t.album_id or f"{t.group_artist}/{t.album or t.vid}") if isinstance(t, ytm.YtTrack) else own(t)
 
@@ -101,24 +89,24 @@ class Index:
         self.__dict__["own_adir"] = f
 
     def album_of(self, i):
-        return (self.tracks[i].group_artist, self.adir(self.tracks[i])) if self.is_yt(i) else Nota.album_of(self, i)
+        return (self.tracks[i].group_artist, self.adir(self.tracks[i])) if self.is_yt(i) else Shelf.album_of(self, i)
 
     def instr_mode(self, idx) -> str:
-        return "auto" if self.is_yt(idx) else Nota.instr_mode(self, idx)
+        return "auto" if self.is_yt(idx) else Shelf.instr_mode(self, idx)
 
     def instr_backdrop(self, idx) -> str:
-        return (self.cfg.get("scenes") or {}).get(self.tracks[idx].group_artist, "") if self.is_yt(idx) else Nota.instr_backdrop(self, idx)
+        return (self.cfg.get("scenes") or {}).get(self.tracks[idx].group_artist, "") if self.is_yt(idx) else Shelf.instr_backdrop(self, idx)
 
     def cover_for_track(self, idx) -> bytes | None:
         if self.is_yt(idx):
             return ytm.picture(self.tracks[idx].cover or self.pics.get(self.album_of(idx), ""), 1200)
-        return Nota.cover_for_track(self, idx)
+        return Shelf.cover_for_track(self, idx)
 
     def cover_for_album(self, akey, online=None) -> bytes | None:
         if akey and str(akey[1]).startswith("yt:"):
             url = self.pics.get(akey, "")
             return ytm.picture(url, THUMB_PX) if url and online else None
-        return Nota.cover_for_album(self, akey, online=online)
+        return Shelf.cover_for_album(self, akey, online=online)
 
     def dump_yt(self, order) -> list[dict]:
         """Песни с YouTube из очереди и недавно игравшие — чтобы пережили перезапуск."""
@@ -130,7 +118,7 @@ class Index:
         """Файлы не из библиотеки (открыты извне): дописать в конец, вернуть номера."""
         out = []
         for t in tracks:
-            i = self.path_idx.get(t.uid) if hasattr(self, "path_idx") else None
+            i = self.path_idx.get(t.uid) 
             if i is None:
                 self.tracks.append(t)
                 i = len(self.tracks) - 1
@@ -142,7 +130,7 @@ class Index:
 
     # ---------- сетка ----------
     def grid(self, artist=None, collection=None, editions_of=None, cur_album=None) -> list[dict]:
-        """Плитки: как fill_grid консольной nota. key — что открыть, akey — чья обложка."""
+        """Плитки: исполнитель, коллекция, издания или всё сразу. key — что открыть, akey — чья обложка."""
         items = []
         a = collection or artist
         coll_names = set(self.collections.values())
@@ -173,6 +161,8 @@ class Index:
                                       playing=cur_album in akeys, kind="collection"))
             groups.sort(key=lambda g: (g[0].casefold(), self.album_meta[self.editions[g][0]][1] or "9999",
                                        self.album_meta[self.editions[g][0]][0].casefold()))
+            if a is None and not FILES:             # вся история — недавнее первым
+                groups.sort(key=lambda g: -max((self.tracks[i].played for k in self.editions[g] for i in self.albums[k]), default=0))
             for g in groups:
                 eds = self.editions[g]
                 k0 = eds[0]
@@ -233,6 +223,7 @@ class Index:
         if not data:
             return None
         from PIL import Image
+        Image.MAX_IMAGE_PIXELS = 30_000_000        # картинка-бомба: крошечный файл на гигабайты памяти
         try:
             img = Image.open(io.BytesIO(data)).convert("RGB")
         except Exception:
@@ -249,3 +240,89 @@ class Index:
         except OSError:
             pass
         return buf.getvalue()
+
+
+class YtIndex(Index):
+    """Своей музыки нет: библиотека — то, что включали. Хранится в ~/.local/state/<имя>/library.json, пишет session.py."""
+    def is_yt(self, i) -> bool:
+        return i is not None and 0 <= i < len(self.tracks)
+
+    # ---------- состав ----------
+    @staticmethod
+    def adir(t) -> str:
+        """Чем альбом отличается от других: номер на YT Music, иначе исполнитель и название."""
+        return "yt:" + (t.album_id or f"{t.group_artist}/{t.album or t.vid}")
+
+    def album_of(self, i):
+        if i is None or not 0 <= i < len(self.tracks):
+            return None
+        t = self.tracks[i]
+        return (t.group_artist, self.adir(t))
+
+    def load(self, progress=None):
+        try:
+            rows = json.loads(FILE.read_text())["tracks"]
+        except Exception:
+            return
+        for d in rows if isinstance(rows, list) else ():
+            t = ytm.load_track(d)
+            if t:
+                i = self.add_files([t])[0]
+                if d.get("kept"):
+                    self.keep(i)
+
+    def adopt(self):
+        pass
+
+    def dump(self, order) -> dict:
+        """Библиотека и всё, что стоит в очереди (чтобы очередь пережила перезапуск)."""
+        return dict(tracks=[dict(self.tracks[i].dump(), kept=i in self.kept) for i in sorted(self.kept | set(order))])
+
+    def add_files(self, tracks) -> list[int]:
+        out = []
+        for t in tracks:
+            i = self.path_idx.get(t.uid)
+            if i is None:
+                self.tracks.append(t)
+                i = self.path_idx[t.uid] = len(self.tracks) - 1
+            if t.cover:
+                self.pics.setdefault(self.album_of(i), t.cover)
+            out.append(i)
+        return out
+
+    def keep(self, i) -> bool:
+        """В библиотеку. True — раньше там не было."""
+        if i in self.kept:
+            return False
+        t, akey = self.tracks[i], self.album_of(i)
+        g = akey[0]
+        self.kept.add(i)
+        self.group_of[i] = g
+        self.by_artist.setdefault(g, []).append(i)
+        self.albums.setdefault(akey, []).append(i)
+        self.album_groups.setdefault(akey, set()).add(g)
+        if akey not in self.album_meta:
+            title = library.clean_album_title(t.album) or t.title
+            self.album_meta[akey] = (title, t.year)
+            self.editions.setdefault((g, library.album_norm(title)), []).append(akey)
+        return True
+
+    def instr_mode(self, idx) -> str:
+        return "auto"
+
+    def instr_backdrop(self, idx) -> str:      # жанра YT Music не сообщает
+        return (self.cfg.get("scenes") or {}).get(self.tracks[idx].group_artist, "")
+
+    def cover_for_track(self, idx) -> bytes | None:
+        t = self.tracks[idx]
+        return ytm.picture(t.cover or self.pics.get(self.album_of(idx), ""), 1200)
+
+    def cover_for_album(self, akey, online=None) -> bytes | None:
+        url = self.pics.get(akey, "")
+        return ytm.picture(url, THUMB_PX) if url and online else None
+
+    # ---------- сетка ----------
+
+
+if not FILES:
+    Index = YtIndex  # noqa: F811

@@ -16,14 +16,17 @@ import time
 import unicodedata
 from collections import Counter
 from pathlib import Path
+from urllib.parse import quote
 
-from PySide6.QtCore import QObject, Property, Signal, Slot, Qt, QAbstractListModel, QModelIndex, QByteArray, QTimer
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QObject, Property, Signal, Slot, Qt, QAbstractListModel, QModelIndex, QByteArray, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QImage
 from PySide6.QtQuick import QQuickImageProvider
 
 from .. import library
-from .. import account, lyrics as lyr, ytm
+from .. import account, lyrics as lyr, update, ytm
 from ..i18n import LANG, T
+from ..kind import FILES, MODE
+from ..win import WIN
 
 
 def fmt_time(t: float) -> str:
@@ -227,6 +230,31 @@ class ListModel(QAbstractListModel):
                 return
         self.set(items)
 
+    def merge(self, items: list[dict]):
+        """Главная обновилась сама: полки меняются на местах, страница не прыгает в начало (set сбрасывает прокрутку)."""
+        def name(x):
+            return x.get("title"), bool(x.get("own"))
+        old, new = [name(x) for x in self.items], [name(x) for x in items]
+        if new[1:] == old and items:                    # сверху появилась «Послушать ещё раз»
+            self.beginInsertRows(QModelIndex(), 0, 0)
+            self.items = items[:1] + self.items
+            self.endInsertRows()
+        elif old[1:] == new and old:
+            self.drop(0)
+        elif len(items) < len(self.items):
+            self.beginRemoveRows(QModelIndex(), len(items), len(self.items) - 1)
+            self.items = self.items[:len(items)]
+            self.endRemoveRows()
+        was = self.items
+        n = len(was)
+        self.items = items[:n]
+        for k in range(n):
+            if was[k] != items[k]:
+                i = self.index(k)
+                self.dataChanged.emit(i, i, list(self._names))
+        self.extend(items[n:])
+        self.countChanged.emit()
+
     def update(self, row: int, **kw):
         self.items[row].update(kw)
         i = self.index(row)
@@ -257,6 +285,7 @@ class ThumbProvider(QQuickImageProvider):
             data = None
         if data and blur:
             from PIL import Image
+            Image.MAX_IMAGE_PIXELS = 30_000_000        # картинка-бомба: крошечный файл на гигабайты памяти
             from .backend import cover_backdrop
             pic = Image.open(io.BytesIO(data)).convert("RGB")
             return cover_backdrop(pic, "#%02x%02x%02x" % pic.resize((1, 1), Image.BOX).getpixel((0, 0)))
@@ -376,8 +405,9 @@ class Browser(QObject):
         self._pageOurs = False                  # открыт плейлист: его картинку красим под себя
         self._pageNo = 0                        # альбом или плейлист с главной: какой открыт последним
         self._fromHome = False                  # «назад» ведёт на главную
-        self._was = "grid"
-        self._yt = False                        # открыта вкладка YouTube Music (а не своя музыка)
+        self._was = "grid" if FILES else "home"
+        self._came: set = set()                 # страница с этим номером уже пришла
+        self._yt = not FILES                    # открыта вкладка YouTube Music (а не своя музыка)
         self._busy = False                      # ждём ответа YT Music
         self._ytWho: tuple = ("", [])           # (запрос, исполнители с YouTube)
         self._ytClips: tuple = ("", [])         # (запрос, номера клипов)
@@ -393,7 +423,11 @@ class Browser(QObject):
         player.trackChanged.connect(self._mark_playing)
         player.queueChanged.connect(self._fill_queue)
         self._linksOn = False
+        self.upd = update.Updater(player)
+        if MODE == "both":
+            QTimer.singleShot(0, self, self.goHome)       # файлы могут читаться долго, а главная готова сразу
         self._linksGot.connect(self._on_links)
+        self.viewChanged.connect(self.tabsChanged)          # другая страница — другой исполнитель
 
     # ---------- поиск на YT Music ----------
     pageOurs = Property(bool, lambda self: self._pageOurs, notify=viewChanged)
@@ -406,7 +440,7 @@ class Browser(QObject):
             try:
                 self._ytWho = (q, ytm.artists(q))
             except Exception as e:  # noqa: BLE001
-                print("nota: youtube: исполнители:", str(e)[:200])
+                print("nota: исполнители:", str(e)[:200])
 
         def go():
             film: list = []
@@ -415,7 +449,7 @@ class Browser(QObject):
                 try:
                     film.extend(ytm.clips(q))
                 except Exception as e:  # noqa: BLE001
-                    print("nota: youtube: клипы:", str(e)[:200])
+                    print("nota: клипы:", str(e)[:200])
             side = threading.Thread(target=who, daemon=True)
             side.start()
             side2 = threading.Thread(target=films, daemon=True)
@@ -425,13 +459,13 @@ class Browser(QObject):
                 try:
                     self._filmsTop = (q, ytm.films_first(q))
                 except Exception as e:  # noqa: BLE001
-                    print("nota: youtube: порядок:", str(e)[:200])
+                    print("nota: порядок:", str(e)[:200])
             side3 = threading.Thread(target=order, daemon=True)
             side3.start()
             try:
                 got = ytm.search(q)
             except Exception as e:  # noqa: BLE001
-                print("nota: youtube: поиск:", str(e)[:200])
+                print("nota: поиск:", str(e)[:200])
                 got = None
             side.join(6)
             side2.join(3)
@@ -482,7 +516,7 @@ class Browser(QObject):
             self._show_home([])
         self._lists = []
         self.lists.set([])
-        if self._view == "home":                # вкладку ещё не открывали — в сеть незачем
+        if self._view == "home" or not FILES and saved != self._who():       # вкладку ещё не открывали — в сеть незачем
             if time.time() - self._homeAt > 3600:
                 self.loadHome()
         if inside:
@@ -493,9 +527,71 @@ class Browser(QObject):
         i = self.player.cur_idx()
         return self.index.tracks[i].vid if self.index.is_yt(i) else ""
 
+    # ---------- табы на Songsterr: только открыть страницу в браузере ----------
+    tabsChanged = Signal()          # не viewChanged: он закрывает «Внешний вид», где стоит выключатель
+    tabsOn = Property(bool, lambda self: bool(self.player.cfg.get("tabs", False)), notify=tabsChanged)
+    tabsWho = Property(str, lambda self: self._tabs_who() if self.tabsOn else "", notify=tabsChanged)      # чья страница открыта
+
+    @Slot(bool)
+    def setTabs(self, on):
+        self.player.cfg["tabs"] = on
+        self.player._save({"tabs": on})
+        self.tabsChanged.emit()
+
+    def _tabs_who(self):
+        if self._view == "artist":
+            return "" if self._busy or self._pageId == "library" or self._pageId.startswith("found:") else self._header
+        if self._view == "album":               # альбом одного исполнителя; сборник и плейлист — без кнопки
+            return self._one_who(self.track_idxs)
+        return self.artist or "" if self._view == "grid" and not self.collection and not self.editions_of else ""
+
+    def _one_who(self, idxs):
+        """Исполнитель, если он у всех этих песен один; иначе пусто."""
+        names = {self._tabs_find(i, False) for i in idxs}
+        return names.pop() if len(names) == 1 else ""
+
+    def _who_of(self, what, row):
+        """Чьи табы искать у плитки, карточки или альбома на полке. Непонятно чьи — пусто."""
+        if what.startswith("home:"):
+            it = self._home_item(int(what[5:]), row)
+            if not it:
+                return ""
+            if it["kind"] == "artist":
+                return it["title"]
+            if it["kind"] == "own":
+                return self._one_who(self._own_tracks(it))
+            if it["kind"] != "album":
+                return ""
+            return it.get("who") or (self._header if self._view == "artist" and self._pageId != "library" and not self._pageId.startswith("found:") else "")
+        if what == "tile":
+            return self._one_who(self._tile_tracks(row)) if 0 <= row < len(self.grid_items) else ""
+        if what == "card" and self._card:
+            return self._card["title"] if self._card["kind"] == "artist" else self._one_who(self._card_tracks(self._card_key))
+        return ""
+
+    def _tabs_find(self, song, whole=True):
+        """Что искать: исполнитель и песня без пометок в скобках, гостей и «- Remastered 2011»."""
+        t = self.index.tracks[song]
+        who = t.album_artist if t.album_artist and t.artist.startswith(t.album_artist) else t.artist or t.album_artist
+        cut = lambda s: re.sub(r"\s+(feat\.?|ft\.?)\s.*$", "", s, flags=re.I).strip()
+        name = re.sub(r"\s*[(\[][^)\]]*[)\]]", "", t.title)
+        name = re.sub(r"\s[-–—]\s[^-–—]*\b(remaster(ed)?|live|version|mix|edit|demo)\b.*$", "", name, flags=re.I)
+        return f"{cut(who)} {cut(name) or t.title}".strip() if whole else cut(who)
+
+    @Slot(str)
+    def openTabs(self, what):
+        what = " ".join(what.split())[:200]
+        if not what:
+            return
+        url = QUrl("https://www.songsterr.com/?pattern=" + quote(what, safe=""), QUrl.ParsingMode.StrictMode)
+        self.player.showToast(T("ищу табы в браузере: ") + what if QDesktopServices.openUrl(url) else T("браузер не открылся"))
+
     # ---------- ссылки YouTube Music из других программ ----------
     linksChanged = Signal()
     _linksGot = Signal(bool, str)
+    updObj = Property(QObject, lambda self: self.upd, constant=True)
+    canLinks = Property(bool, lambda self: not WIN, constant=True)       # разводящий ссылок написан для Linux
+    files = Property(bool, lambda self: FILES, constant=True)            # своя музыка включена
     linksOn = Property(bool, lambda self: self._linksOn, notify=linksChanged)
 
     @Slot()
@@ -508,6 +604,9 @@ class Browser(QObject):
         self._links("on" if on else "off")
 
     def _links(self, what):
+        if WIN:
+            return
+
         def go():
             err = ""
             try:
@@ -529,7 +628,7 @@ class Browser(QObject):
         if err:
             self.player.showToast(err)
 
-    signed = Property(bool, lambda self: ytm.signed() and bool(self._now_vid()), notify=likeChanged)       # сердечко: только у песен с YouTube
+    signed = Property(bool, lambda self: ytm.signed() and (not FILES or bool(self._now_vid())), notify=likeChanged)       # сердечко: только у песен с YouTube
     liked = Property(bool, lambda self: bool(self._likes.get(self._now_vid()) is True), notify=likeChanged)
     disliked = Property(bool, lambda self: self._likes.get(self._now_vid()) == "no", notify=likeChanged)
 
@@ -545,10 +644,10 @@ class Browser(QObject):
             try:
                 got = ytm.liked(vid)
             except Exception as e:  # noqa: BLE001
-                print("nota: youtube: лайк:", type(e).__name__)
+                print("nota: лайк:", type(e).__name__)
                 got = None
             self._likeKnown.emit(no, vid, got)
-        threading.Thread(target=go, daemon=True).start()
+        self.player.afterSound(lambda: threading.Thread(target=go, daemon=True).start())
 
     def _on_like_known(self, no, vid, got):
         if no == self._loginNo and got is not None:
@@ -592,7 +691,7 @@ class Browser(QObject):
                 ytm.like(vid, on)
                 ok = True
             except Exception as e:  # noqa: BLE001
-                print("nota: youtube: лайк:", type(e).__name__, str(e)[:200])
+                print("nota: лайк:", type(e).__name__, str(e)[:200])
                 ok = False
             self._likeDone.emit(no, vid, on, was, ok)
         threading.Thread(target=go, daemon=True).start()
@@ -624,7 +723,7 @@ class Browser(QObject):
             try:
                 ok = ytm.add_to(id, vid)
             except Exception as e:  # noqa: BLE001
-                print("nota: youtube: в плейлист:", type(e).__name__, str(e)[:200])
+                print("nota: в плейлист:", type(e).__name__, str(e)[:200])
                 ok = None
             self._addDone.emit(no, id, name, ok)
         threading.Thread(target=go, daemon=True).start()
@@ -668,7 +767,7 @@ class Browser(QObject):
             try:
                 id = ytm.create(name, vids)
             except Exception as e:  # noqa: BLE001
-                print("nota: youtube: новый плейлист:", type(e).__name__, str(e)[:200])
+                print("nota: новый плейлист:", type(e).__name__, str(e)[:200])
                 id = None
             self._made.emit(no, name, len(vids), id)
         threading.Thread(target=go, daemon=True).start()
@@ -695,7 +794,7 @@ class Browser(QObject):
             try:
                 ok = ytm.drop_from(id, vid, sid)
             except Exception as e:  # noqa: BLE001
-                print("nota: youtube: из плейлиста:", type(e).__name__, str(e)[:200])
+                print("nota: из плейлиста:", type(e).__name__, str(e)[:200])
                 ok = None
             self._dropped.emit(no, id, vid, ok)
         threading.Thread(target=go, daemon=True).start()
@@ -743,7 +842,7 @@ class Browser(QObject):
             except Exception as e:  # noqa: BLE001
                 ok = f"{type(e).__name__} {str(e)[:160]}"
             if ok is not True:
-                print("nota: youtube: в историю не записалось:", ok)
+                print("nota: в историю не записалось:", ok)
         threading.Thread(target=go, daemon=True).start()
 
     @Slot()
@@ -763,7 +862,7 @@ class Browser(QObject):
             try:
                 got = ytm.playlists()
             except Exception as e:  # noqa: BLE001
-                print("nota: youtube: плейлисты:", type(e).__name__, str(e)[:200])
+                print("nota: плейлисты:", type(e).__name__, str(e)[:200])
                 got = None
             self._listsReady.emit(no, got)
         threading.Thread(target=go, daemon=True).start()
@@ -791,7 +890,7 @@ class Browser(QObject):
     def _again(self) -> dict | None:
         """Полка «Послушать ещё раз» — песни с YouTube, которые включали здесь."""
         ix = self.index
-        got = sorted((i for i in range(len(ix.tracks)) if ix.is_yt(i) and ix.tracks[i].played), key=lambda i: -ix.tracks[i].played)[:20]
+        got = sorted((i for i in (range(len(ix.tracks)) if FILES else ix.kept) if ix.is_yt(i) and ix.tracks[i].played), key=lambda i: -ix.tracks[i].played)[:20]
         rows = [dict(kind="song", id=t.vid, title=t.title, sub=t.artist, pic=ytm.sized(t.cover, 320), song=t.dump())
                 for t in (ix.tracks[i] for i in got)]
         return dict(title=T("Послушать ещё раз"), songs=False, items=rows, own=True) if rows else None
@@ -826,7 +925,7 @@ class Browser(QObject):
                     for x in shelf["items"]:
                         x["pic"] = ytm.sized(x["pic"], 320)
             except Exception as e:  # noqa: BLE001
-                print("nota: youtube: настроение:", str(e)[:200])
+                print("nota: настроение:", str(e)[:200])
                 got = None
             self._moodReady.emit(no, login, name, got)
         threading.Thread(target=go, daemon=True).start()
@@ -847,13 +946,15 @@ class Browser(QObject):
             self.player.showToast(T("не загрузилось — проверь сеть"))
         self.homeChanged.emit()
 
-    def _show_home(self, shelves):
+    def _show_home(self, shelves, keep=False):
+        """keep — обновилось само, пока человек листает: остаться на том же месте."""
+        put = self.home.merge if keep else self.home.set
         if self._mood:                          # «Послушать ещё раз» — только на обычной главной
-            self.home.set([x for x in shelves if not x.get("own")])
+            put([x for x in shelves if not x.get("own")])
             return
         self._plain = [x for x in shelves if not x.get("own")]
         first = None if any(x["title"] in ("Послушать ещё раз", "Послушайте ещё раз", "Listen again", "Послухати ще раз", "Слухати знову", "Прослухати ще раз") and not x.get("own") for x in shelves) else self._again()
-        self.home.set(([first] if first else []) + shelves)
+        put(([first] if first else []) + shelves)
 
     @Slot()
     def goHome(self):
@@ -862,7 +963,7 @@ class Browser(QObject):
         self.artist = self.collection = self.editions_of = self.album = None
         self._ret, self._fromHome = [], False
         self._hist = []
-        self._view, self._header, self._sub, self._yt = "home", "YouTube Music", "", True
+        self._view, self._header, self._sub, self._yt = "home", "YouTube Music" if FILES else T("Главная"), "", True
         if not self.home.items:
             try:
                 d = json.loads(self.HOME_FILE.read_text())
@@ -898,7 +999,7 @@ class Browser(QObject):
                 if no == self._loginNo:          # пока грузили, аккаунт не сменился
                     self.HOME_FILE.write_text(json.dumps(dict(at=time.time(), lang=LANG, who=who, moods=moods, shelves=got), ensure_ascii=False))
             except Exception as e:  # noqa: BLE001
-                print("nota: youtube: главная:", str(e)[:200])
+                print("nota: главная:", str(e)[:200])
                 got = None
             self._homeReady.emit(no, got)
         threading.Thread(target=go, daemon=True).start()
@@ -930,6 +1031,7 @@ class Browser(QObject):
     def _on_home(self, no, got):
         if no != self._loginNo:
             return
+        asked = self._homeFresh             # сам нажал «Обновить» — показать с начала
         if self._homeFresh:
             self._homeFresh = False
             self.refreshChanged.emit()
@@ -945,7 +1047,7 @@ class Browser(QObject):
                 self._moodNo += 1
                 self._load_mood()
             else:
-                self._show_home(got)
+                self._show_home(got, keep=not asked)
         self.homeChanged.emit()
 
     def _home_item(self, shelf, row):
@@ -1027,7 +1129,7 @@ class Browser(QObject):
 
     def _shelves(self, shelves):
         """В «Библиотеку» — и свои альбомы с диска, первой полкой."""
-        if self._pageId != "library" or not self._loaded:
+        if self._pageId != "library" or not self._loaded or not FILES:
             return shelves
         self._own = {}
         items = []
@@ -1101,6 +1203,12 @@ class Browser(QObject):
             self._play_page(it, "play")
 
     @Slot(int, int)
+    def hoverHome(self, shelf, row):
+        """Мышь на карточке (-1 — ушла): песню приготовить."""
+        it = self._home_item(shelf, row) if row >= 0 else None
+        self.player.hover_vid(it["song"].get("vid", "") if it and it["kind"] == "song" else "")
+
+    @Slot(int, int)
     def shuffleHome(self, shelf, row):
         """Альбом или плейлист с карточки — вперемешку."""
         it = self._home_item(shelf, row)
@@ -1113,6 +1221,10 @@ class Browser(QObject):
             self._send(self._own_tracks(it), how)
             return
         self._pageNo += 1
+        if how in ("play", "shuffle"):              # список ещё в пути, а нажатие уже должно быть видно
+            no = self._pageNo
+            QTimer.singleShot(150, self, lambda: no == self._pageNo and no not in self._came and
+                              self.player.showToast(T("перемешиваю…") if how == "shuffle" else T("загружаю…")))
         self._ask_page(self._pageNo, it, how)
 
     def _stream(self, no, it, play, fresh):
@@ -1138,7 +1250,7 @@ class Browser(QObject):
                 if not old:
                     self._moreReady.emit(id, rows)
         except Exception as e:  # noqa: BLE001
-            print("nota: youtube: плейлист:", str(e)[:200])
+            print("nota: плейлист:", str(e)[:200])
             if fresh or not (old or id in self._streams):
                 self._pageReady.emit(no, (None, play))
             elif not old:
@@ -1199,7 +1311,7 @@ class Browser(QObject):
                 if it["kind"] in ("library", "history") and ytm._auth[0] == login and (got["tracks"] or got.get("shelves")):
                     ytm.save_page(it["id"], got)
             except Exception as e:  # noqa: BLE001
-                print("nota: youtube: альбом:", str(e)[:200])
+                print("nota: альбом:", str(e)[:200])
                 got = None
             self._pageReady.emit(no, (got, play))
         threading.Thread(target=go, daemon=True).start()
@@ -1208,6 +1320,7 @@ class Browser(QObject):
         if no != self._pageNo:
             return                              # уже ушли отсюда
         got, play = res
+        self._came = {no}
         if self._quietNo == no and self._freshNo != no:
             self._quietNo = -1
             old = self._seen.get(self._pageId) or {}
@@ -1273,9 +1386,14 @@ class Browser(QObject):
     yt = Property(bool, lambda self: self._yt, notify=viewChanged)
 
     def _lib_changed(self):
-        """Сыграла песня с YouTube — она встаёт в «Послушать ещё раз»."""
+        """Сыграла песня с YouTube — она встаёт в «Послушать ещё раз», а без своей музыки — и в историю."""
+        if not FILES:
+            self._artist_rows()
+            if self._view == "grid":
+                self._fill_grid(self._focusRow)
+            return
         if self._view == "home":
-            self._show_home([x for x in self.home.items if not x.get("own")])
+            self._show_home([x for x in self.home.items if not x.get("own")], keep=True)
 
     def _on_loaded(self):
         ix = self.index
@@ -1284,8 +1402,14 @@ class Browser(QObject):
         if self._linkWait:
             url, self._linkWait = self._linkWait, ""
             QTimer.singleShot(0, self, lambda: self.openLink(url))
-        self._view, self._yt = "grid", False
-        self._fill_grid()
+        if not FILES:
+            self.goHome()
+        elif not self._yt:
+            self._view = "grid"
+            self._fill_grid()
+        else:                                   # пока читали файлы, открыли YouTube Music — там и остаться
+            self._lib_changed()
+            self.viewChanged.emit()
 
         def go(tracks=list(ix.tracks), idxs=sorted(ix.kept)):
             self.words.load(tracks, idxs)
@@ -1410,6 +1534,10 @@ class Browser(QObject):
         """Меню правой кнопки и значки у песни. what: tile / track / card / queue / now / home:полка;
         how: play / next / end / shuffle / radio / album / artist / link / drop."""
         it = self._home_item(int(what[5:]), row) if what.startswith("home:") else None
+        if how in ("tabs", "tabs:who"):
+            song = self._song_at(what, row)
+            self.openTabs(self._tabs_find(song, how == "tabs") if song is not None else self._who_of(what, row))
+            return
         if it and it["kind"] != "song":
             if how == "open":
                 self._visit(it)
@@ -1508,6 +1636,15 @@ class Browser(QObject):
     @Slot(str, int, result="QVariantList")
     def menuOf(self, what, row):
         """Пункты меню правой кнопки: [[надпись, действие]]."""
+        got = self._menu_of(what, row)
+        if got and self.tabsOn:
+            if self._song_at(what, row) is not None:
+                got = got + [[T("Табы песни  ↗"), "tabs"], [T("Табы исполнителя  ↗"), "tabs:who"]]
+            elif self._who_of(what, row):
+                got = got + [[T("Табы исполнителя  ↗"), "tabs:who"]]
+        return got
+
+    def _menu_of(self, what, row):
         put = [[T("Играть следующей"), "next"], [T("В конец очереди"), "end"]]
         song = self._song_at(what, row)
         if song is not None and not self.index.is_yt(song):        # своя, с диска
@@ -1562,7 +1699,7 @@ class Browser(QObject):
             try:
                 res = ytm.by_link(kind, id)
             except Exception as e:  # noqa: BLE001
-                print("nota: youtube: ссылка:", type(e).__name__, str(e)[:200])
+                print("nota: ссылка:", type(e).__name__, str(e)[:200])
                 res = None
             self._linkGot.emit(kind, res)
         threading.Thread(target=go, daemon=True).start()
@@ -1595,7 +1732,7 @@ class Browser(QObject):
             try:
                 it["id"] = ytm.link_of(t, what)
             except Exception as e:  # noqa: BLE001
-                print("nota: youtube: ссылка:", str(e)[:200])
+                print("nota: ссылка:", str(e)[:200])
                 err = T("не открылось — проверь сеть")
             self._linkReady.emit(no, it, err)
         threading.Thread(target=go, daemon=True).start()
@@ -1778,7 +1915,8 @@ class Browser(QObject):
             n = len(self.index.by_artist.get(self.artist, ()))
             self._header, self._sub = self.artist, T("альбомов: {0} · треков: {1}").format(len(rows), n)
         else:
-            self._header, self._sub = T("Все альбомы"), T("{0} · треков: {1}").format(len(rows), len(self.index.kept))
+            self._header, self._sub = (T("Все альбомы"), T("{0} · треков: {1}").format(len(rows), len(self.index.kept))) if FILES else \
+                (T("История"), T("что ты включал, новое сверху  ·  треков: {0}").format(len(self.index.kept)))
         self.viewChanged.emit()
 
     def _mark_playing(self):
@@ -1907,7 +2045,7 @@ class Browser(QObject):
     def selectArtist(self, row):
         if not 0 <= row < len(self.artists.items):
             return
-        self._yt = False
+        self._yt = not FILES
         self._artistRow = row
         self.artist = self.artists.items[row]["name"] or None
         self.collection = self.editions_of = self.album = None
@@ -1934,7 +2072,8 @@ class Browser(QObject):
 
     def _open_album(self, akey, thumb):
         self.album, self._pageId = akey, ""
-        self._fromHome = self._pageOurs = self._yt = False
+        self._fromHome = self._pageOurs = False
+        self._yt = not FILES
         title, year = self.index.album_meta[akey]
         idxs = self.index.album_tracks(akey)
         dur = sum(self.index.tracks[i].duration for i in idxs)
@@ -1961,6 +2100,10 @@ class Browser(QObject):
         self.player.play_list(self.track_idxs, row)
 
     @Slot(int)
+    def hover(self, row):
+        self.player.hover(self.track_idxs[row] if 0 <= row < len(self.track_idxs) else -1)
+
+    @Slot(int)
     def reveal(self, row):
         """O: показать файл в «Файлах» — песню под мышкой, иначе ту, что играет."""
         p = self.player
@@ -1980,6 +2123,9 @@ class Browser(QObject):
             return
 
         def go():       # отдельно: зависший D-Bus не должен вешать плеер
+            if WIN:
+                subprocess.Popen(f'explorer /select,"{path}"')
+                return
             uri = Path(path).as_uri().replace("'", "%27")
             try:
                 ok = subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.FileManager1",
@@ -2021,6 +2167,12 @@ class Browser(QObject):
             else:
                 idxs += self.index.album_tracks(it["key"])
         self.player.play_list(idxs, 0)
+
+    @Slot()
+    def shuffleSoon(self):
+        """Навели на «Перемешать»."""
+        if self._view in ("album", "search"):
+            self.player.shuffle_soon(self.track_idxs)
 
     @Slot()
     def shuffle(self):
@@ -2130,10 +2282,15 @@ class Browser(QObject):
             if self._view == "search":
                 self._back_from_search()
             return
-        if self._yt:
+        if self._yt and FILES:
             self._search_yt()
             return
+        if not FILES and self._remote[0] != self.query and not self._remote_asked(self.query):
+            self._busy = True
+            self._ask.start()
         idxs = self.index.search(self.query)
+        if not FILES and self._remote[0] == self.query:       # сначала ответ YT Music, потом своё, чего там нет
+            idxs = self._remote[1] + [i for i in idxs if i not in set(self._remote[1])]
         card = self._find_card(self.query, False)
         heard = ""
         have, words = set(idxs), {}
@@ -2155,8 +2312,8 @@ class Browser(QObject):
         if self._view != "search":
             self._was = self._view             # откуда искали — туда и вернуться
         self._view = "search"
-        self._set_card(card)
-        sub = heard + T("найдено: {0}").format(len(idxs)) + (T(" (первые 400)") if len(idxs) >= 400 else "")
+        self._set_card(card if FILES else self._yt_best() or card)
+        sub = T("ищу в YouTube Music…") if self._busy and not FILES else heard + T("найдено: {0}").format(len(idxs)) + (T(" (первые 400)") if len(idxs) >= 400 else "")
         if words:
             sub += T("  ·  в словах песен: {0}").format(len(words)) + ("+" if len(words) >= LyricFind.CAP else "")
         self._show_tracks(idxs + list(words), T("Поиск: {0}").format(self.query), sub, words=words)
@@ -2182,7 +2339,7 @@ class Browser(QObject):
     def _back_from_search(self):
         self._busy = False
         self.query = ""
-        if self._yt:
+        if self._yt if FILES else not self.album and (self._fromHome or self._was == "home"):
             self.goHome()
         elif self.album:
             th = self._albumThumb
@@ -2223,7 +2380,7 @@ class Browser(QObject):
         i = self.player.cur_idx() if i is None else i
         if i is None:
             return
-        if self.index.is_yt(i):
+        if FILES and self.index.is_yt(i):
             self._follow(i, "artist")
             return
         by = self.index.by_artist
@@ -2251,7 +2408,7 @@ class Browser(QObject):
     def showCurrent(self, i=None):
         """К альбому, который играет."""
         i = self.player.cur_idx() if i is None else i
-        if self.index.is_yt(i):
+        if FILES and self.index.is_yt(i):
             self._follow(i, "album")
             return
         ak = self.index.album_of(i)

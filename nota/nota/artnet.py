@@ -14,8 +14,9 @@ import urllib.request
 from pathlib import Path
 
 from .library import album_norm, artist_key
+from .kind import NAME
 
-ART = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "nota" / "art"
+ART = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / NAME / "art"
 MISSES = ART / "misses.json"
 UA = "nota/0.5 (local terminal music player)"
 RETRY = 7 * 24 * 3600
@@ -47,7 +48,9 @@ def recently_missed(album_dir: str) -> bool:
 def _get(url: str, raw=False):
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=10) as r:
-        data = r.read()
+        data = r.read(20_000_001)
+    if len(data) > 20_000_000:
+        raise ValueError("ответ больше обещанного")
     return data if raw else json.loads(data.decode())
 
 

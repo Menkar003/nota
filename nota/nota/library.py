@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import io
 import os
 import re
@@ -11,11 +12,12 @@ from pathlib import Path
 
 import mutagen
 from .i18n import T
+from .kind import NAME
 
 AUDIO_EXT = {".mp3", ".flac", ".m4a", ".ogg", ".opus", ".wav", ".aac", ".wma", ".ape", ".wv", ".alac", ".aiff", ".aif"}
 FORMAT_RANK = {".flac": 5, ".wav": 5, ".ape": 5, ".wv": 5, ".aiff": 5, ".aif": 5, ".alac": 5,
                ".m4a": 3, ".opus": 3, ".ogg": 3, ".aac": 2, ".mp3": 2, ".wma": 1}
-CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "nota" / "library.json"
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / NAME / "library.json"
 CACHE_VERSION = 7
 
 
@@ -52,6 +54,16 @@ class Track:
         sr = T(" {0:g} кГц").format(self.sample_rate / 1000) if self.sample_rate else ""
         br = T(" {0} кбит/с").format(self.bitrate // 1000) if self.bitrate and self.ext in (".mp3", ".ogg", ".opus", ".m4a", ".aac") else ""
         return f"{e}{sr}{br}"
+
+
+NUMBERS = {"track_no", "disc_no", "duration", "bitrate", "sample_rate", "start", "end", "played"}
+
+
+def fits(k: str, v) -> bool:
+    """Поле песни из сохранённого файла — того ли вида: число или строка."""
+    if k in NUMBERS:
+        return isinstance(v, (int, float)) and math.isfinite(v)
+    return isinstance(v, str)
 
 
 def fix_cp1251(s: str) -> str:
@@ -170,7 +182,7 @@ def load(roots: list[str], skip: list[str], progress=None) -> list[Track]:
     try:
         data = json.loads(CACHE.read_text())
         if data.get("version") == CACHE_VERSION:
-            cache = data["files"]
+            cache = data["files"] if isinstance(data["files"], dict) else {}
     except Exception:
         pass
     files = find_files(roots, skip, with_root=True)
@@ -183,10 +195,11 @@ def load(roots: list[str], skip: list[str], progress=None) -> list[Track]:
             continue
         stamp = [st.st_mtime, st.st_size]
         c = cache.get(path)
-        if c and c["stamp"] == stamp:
-            t = Track(**c["track"])
-        else:
-            t = read_track(path, root)
+        try:
+            t = Track(**c["track"]) if c and c["stamp"] == stamp and all(fits(k, v) for k, v in c["track"].items()) else None
+        except (TypeError, KeyError, AttributeError):       # запись испорчена
+            t = None
+        t = t or read_track(path, root)
         if t:
             t.title = clean_title(t.title)
             for f in ("title", "artist", "album", "album_artist"):   # управляющие символы из тегов — в терминал нельзя
@@ -409,6 +422,7 @@ def folder_cover(path: str) -> bytes | None:
                 -p.stat().st_size)
     imgs.sort(key=rank)
     from PIL import Image
+    Image.MAX_IMAGE_PIXELS = 30_000_000        # картинка-бомба: крошечный файл на гигабайты памяти
     # обложки отдельно нет, одни сканы буклета: лицо альбома — правая половина первого разворота
     if rank(imgs[0])[0] and rank(imgs[0])[1]:
         for p in sorted((p for p in imgs if "booklet" in p.stem.lower()), key=lambda p: natural(str(p)))[:1]:

@@ -28,7 +28,15 @@ Item {
     readonly property bool solo: player.lyrState !== "ok" || waveOn
     readonly property string fontName: player.look.font
     readonly property string lyrFont: player.look.words
-    readonly property color sung: player.look.sung !== "" ? player.look.sung : hot
+    // спетое всегда светлее неспетого: цвет обложки высветляется до нужной яркости, у серой обложки он просто белый
+    readonly property color sung: player.look.sung !== "" ? player.look.sung : Math.max(accent.r, accent.g, accent.b) - Math.min(accent.r, accent.g, accent.b) < 0.07 ? "#ffffff" : lifted(hot, 0.74)
+    // выбрал сам тёмный цвет — тогда наоборот, неспетое остаётся светлым
+    readonly property color unsung: lum(sung) < 0.62 ? "#f4f1ea" : "#9d99a8"
+    function lum(c) { return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+    function lifted(c, want) {
+        var l = lum(c), t = l < want ? (want - l) / (1 - l) : 0
+        return Qt.rgba(c.r + (1 - c.r) * t, c.g + (1 - c.g) * t, c.b + (1 - c.b) * t, 1)
+    }
     // яркая версия цвета обложки — для спетых слов (как оранжевый в макете)
     readonly property color hot: Qt.hsla(accent.hslHue, Math.max(accent.hslSaturation, 0.65), 0.64, 1)
 
@@ -240,7 +248,7 @@ Item {
 
     // ---------- обложка ----------
     // вращение вокруг вертикальной оси: лицом и оборотом задерживается, ребром проскакивает; на паузе встаёт лицом
-    readonly property bool spinning: waveOn && player.spin && !player.paused && visible
+    readonly property bool spinning: waveOn && player.spin && !player.paused && visible && !clipOn      // за клипом коробки не видно
     property real turn: 0          // 0..360, равномерно
     readonly property real yaw: turn - 20 * Math.sin(turn * Math.PI / 90)
     readonly property bool rear: yaw > 90 && yaw < 270
@@ -469,7 +477,7 @@ Item {
             id: discView
             anchors.fill: parent
             on: zen.waveOn ? player.disc : player.discZen
-            live: zen.visible && !zen.vizFull
+            live: zen.visible && !zen.vizFull && !zen.clipOn
             accent: zen.accent
         }
         Repeater {          // торцы с корешком, как у коробки диска
@@ -557,6 +565,8 @@ Item {
             objectName: "lyricsView"
             opacity: zen.lyrFade
             anchors.fill: parent
+            anchors.leftMargin: -pad; anchors.rightMargin: -pad        // место для свечения: иначе край обрезал бы его
+            readonly property real pad: 36
             clip: true
             model: zen.visible ? player.lines : []        // спрятанные строки не строить: из-за них песня включалась рывком
             spacing: 14
@@ -594,26 +604,50 @@ Item {
                     id: rowMouse
                     objectName: "lyrRow" + row.index
                     // только сами слова: пустое место рядом и почти погасшие строки у краёв не перематывают
-                    x: player.look.align === "center" ? Math.max(-8, (parent.width - width) / 2) : -8; width: Math.min(txt.contentWidth + 24, parent.width + 8); height: parent.height
+                    x: txt.x + (player.look.align === "center" ? Math.max(-8, (txt.width - width) / 2) : -8); width: Math.min(txt.contentWidth + 24, txt.width + 8); height: parent.height
                     enabled: player.synced && !player.tap && row.edge > 0.45
                     hoverEnabled: true
                     cursorShape: player.synced ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: player.seekLine(row.index)
                 }
 
+                // свечение: те же слова, но видны только спетые, и размыты; лежит под самими словами
+                Loader {
+                    active: row.cur && player.look.glow !== "off"
+                    x: txt.x; width: txt.width; height: txt.height
+                    opacity: txt.opacity
+                    sourceComponent: Text {
+                        id: glow
+                        objectName: "lyrGlow"
+                        readonly property bool bright: player.look.glow === "bright"
+                        wrapMode: Text.Wrap
+                        horizontalAlignment: txt.horizontalAlignment
+                        font: txt.font
+                        textFormat: Text.StyledText
+                        text: "<font color='" + zen.sung + "'>" + zen.esc(row.modelData.substring(0, player.sung)) + "</font>"
+                              + "<font color='#00000000'>" + zen.esc(row.modelData.substring(player.sung)) + "</font>"
+                        layer.enabled: true
+                        layer.effect: MultiEffect {
+                            blurEnabled: true; blur: 1; blurMax: glow.bright ? 28 : 16; blurMultiplier: 0
+                            brightness: glow.bright ? 0.15 : 0.05; saturation: glow.bright ? 0.3 : 0
+                            opacity: glow.bright ? 0.85 : 0.5
+                        }
+                    }
+                }
+
                 Text {
                     id: txt
-                    width: parent.width
+                    x: lv.pad; width: parent.width - 2 * lv.pad
                     wrapMode: Text.Wrap
                     horizontalAlignment: player.look.align === "center" ? Text.AlignHCenter : Text.AlignLeft
                     font.family: zen.lyrFont
                     font.weight: row.cur ? Font.ExtraBold : Font.Normal
-                    font.pixelSize: lyrBox.fitted(row.modelData, (row.cur ? Math.min(zen.height * 0.058, 54) : Math.min(zen.height * 0.03, 28)) * player.look.wsize, row.width, row.cur)
+                    font.pixelSize: lyrBox.fitted(row.modelData, (row.cur ? Math.min(zen.height * 0.058, 54) : Math.min(zen.height * 0.03, 28)) * player.look.wsize, txt.width, row.cur)
                     Behavior on font.pixelSize { NumberAnimation { duration: 380; easing.type: Easing.OutCubic } }
                     textFormat: row.cur ? Text.StyledText : Text.PlainText
                     text: row.cur
                           ? "<font color='" + zen.sung + "'>" + zen.esc(row.modelData.substring(0, player.sung)) + "</font>"
-                            + "<font color='#f4f1ea'>" + zen.esc(row.modelData.substring(player.sung)) + "</font>"
+                            + "<font color='" + zen.unsung + "'>" + zen.esc(row.modelData.substring(player.sung)) + "</font>"
                           : row.modelData
                     // спетые строки тёмные, ближайшие следующие светлее, дальние гаснут
                     readonly property bool past: player.synced && row.index < player.line
@@ -629,11 +663,6 @@ Item {
                              : past ? Math.max(0.2, 0.6 - 0.08 * row.dist)
                              : Math.max(0.3, 0.9 - 0.12 * row.dist))
                     Behavior on opacity { NumberAnimation { duration: 380 } }
-                    layer.enabled: row.cur
-                    layer.effect: MultiEffect {
-                        shadowEnabled: true; shadowBlur: 0.6; shadowOpacity: 0.55
-                        shadowColor: zen.sung; shadowHorizontalOffset: 0; shadowVerticalOffset: 0
-                    }
                 }
             }
         }
@@ -651,6 +680,22 @@ Item {
         MouseArea { id: chipMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: chip.clicked() }
     }
     HoverHandler { id: zenHover }
+    Swipe { z: 2; anchors.fill: parent; enabled: !player.tap && player.title !== ""; onGoLeft: player.next(); onGoRight: player.prev() }
+    // щипок: развести — клип или визуализатор на всё окно, свести — обратно, ещё раз — закрыть zen
+    PinchHandler {
+        target: null
+        property bool done: false
+        onActiveChanged: done = false
+        onActiveScaleChanged: {
+            if (!active || done || (activeScale < 1.25 && activeScale > 0.8)) return
+            done = true
+            var open = activeScale > 1
+            if (open === zen.vizFull) return
+            if (player.clip.on) { if (open || player.clip.isFull) player.clip.toggleFull(); else player.setPage("library") }
+            else if (player.view === "viz" && (open || zen.vizFull)) player.toggleVizFull()
+            else if (!open) player.setPage("library")
+        }
+    }
     property Item rowHost: zen           // нижняя панель окна: ряд кнопок живёт в ней
     property point stirAt
     function stir(p) {                   // мышь над окном; приходит и без движения — смотреть на само место
@@ -678,20 +723,35 @@ Item {
         Repeater {
             model: [[qsTr("Фон по жанру"), "scene"], [qsTr("Спектр"), "spectrum"], [qsTr("Визуализатор"), "viz"], [qsTr("Волна"), "wave"], [qsTr("Ничего"), "off"]]
             Chip { required property var modelData; solid: true
-                visible: modelData[1] !== "scene" || player.sceneKind !== ""        // у песни нет своего фона — нечего и предлагать
+                visible: !player.clip.isFull && (modelData[1] !== "scene" || player.sceneKind !== "")        // у песни нет своего фона — нечего и предлагать
                 label: modelData[0]; on: player.view === modelData[1] || (modelData[1] === "spectrum" && player.view === "scene" && player.sceneKind === ""); onClicked: player.setView(modelData[1]) }
         }
-        Item { width: 6; height: 1; visible: player.clip.on || player.view === "viz" || player.view === "wave" }
-        Chip { solid: true; visible: player.view === "viz"; label: qsTr("Другой эффект"); onClicked: player.vizStep(1) }
+        // клип на всё окно закрывает и фон, и волну: остаётся только «Свернуть клип»
+        Item { width: 6; height: 1; visible: !player.clip.isFull && (player.clip.on || player.view === "viz" || player.view === "wave") }
+        Chip { solid: true; visible: player.view === "viz" && !player.clip.isFull; label: qsTr("Другой эффект"); onClicked: player.vizStep(1) }
         Chip { solid: true; visible: player.view === "viz" || player.clip.on; label: !zen.vizFull ? qsTr("На всё окно") : player.clip.on ? qsTr("Свернуть клип") : qsTr("Вернуть обложку"); onClicked: player.clip.on ? player.clip.toggleFull() : player.toggleVizFull() }
-        Chip { solid: true; visible: player.view === "wave"; label: qsTr("Другая волна"); onClicked: player.waveStep(1) }
+        Chip { solid: true; visible: player.view === "wave" && !player.clip.isFull; label: qsTr("Другая волна"); onClicked: player.waveStep(1) }
+    }
+    Rectangle {     // подложка под кнопками текста: строки песни проезжают под ними и не просвечивают
+        anchors.fill: wordsRow
+        anchors.margins: -5
+        radius: 20 * player.round
+        z: 3
+        visible: wordsRow.visible
+        opacity: wordsRow.opacity
+        color: Qt.tint("#101018", Qt.alpha(zen.accent, 0.12))
+        border.color: "#20ffffff"
+        MouseArea { anchors.fill: parent }       // щель между кнопками — не клик по строке
     }
     Row {     // как подсвечивать текст; видно, когда мышь справа сверху
+        id: wordsRow
         anchors.right: parent.right
         anchors.rightMargin: 24 + zen.rightInset
         anchors.top: parent.top
         anchors.topMargin: 18 + zen.topInset
         spacing: 8
+        objectName: "wordsRow"
+        z: 3
         opacity: lyrBox.visible && !player.tap && zenHover.hovered && zenHover.point.position.x > lyrBox.x && zenHover.point.position.y < 140 ? 1 : 0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 200 } }
@@ -699,27 +759,30 @@ Item {
         Chip { label: qsTr("Строка"); on: !player.letters; visible: player.synced; onClicked: if (player.letters) player.toggleLetters() }
         Chip { label: qsTr("Отметить самому"); onClicked: player.tapStart() }
     }
-    Row {     // обычный zen: обложка или диск; видно, когда мышь над обложкой
-        anchors.horizontalCenter: coverBox.horizontalCenter
-        anchors.bottom: coverBox.top
-        anchors.bottomMargin: 8
+    Row {     // обычный zen: обложка, диск или клип; видно, когда мышь над обложкой (или над клипом: он другого размера)
+        id: coverRow
+        objectName: "coverRow"
+        readonly property Item box: zen.clipOn ? clipLoader : coverBox
+        x: box.x + (box.width - width) / 2
+        y: box.y - height - 8
         spacing: 8
         readonly property point at: zenHover.point.position
-        opacity: !zen.waveOn && !zen.vizFull && !player.tap && player.title !== "" && zenHover.hovered && at.y < coverBox.y + coverBox.height
-                 && at.x > coverBox.x && at.x < coverBox.x + coverBox.width ? 1 : 0
+        opacity: !zen.waveOn && !zen.vizFull && !player.tap && player.title !== "" && zenHover.hovered && at.y < box.y + box.height
+                 && at.x > box.x && at.x < box.x + box.width ? 1 : 0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 200 } }
-        Chip { solid: true; label: qsTr("Обложка"); on: !player.discZen && !player.clip.on; onClicked: { player.clip.turnOff(); player.setDiscZen(false) } }
-        Chip { solid: true; label: qsTr("Диск"); on: player.discZen && !player.clip.on; onClicked: { player.clip.turnOff(); player.setDiscZen(true) } }
+        Chip { solid: true; visible: !player.clip.on; label: qsTr("Обложка"); on: !player.discZen && !player.clip.on; onClicked: { player.clip.turnOff(); player.setDiscZen(false) } }
+        Chip { solid: true; visible: !player.clip.on; label: qsTr("Диск"); on: player.discZen && !player.clip.on; onClicked: { player.clip.turnOff(); player.setDiscZen(true) } }
         Chip { solid: true; visible: player.clip.can; label: player.clip.label; on: player.clip.on; onClicked: player.clip.on || player.clip.busy ? player.clip.turnOff() : player.clip.turnOn() }
     }
     Row {     // какая волна; видно, когда мышь сверху
+        objectName: "waveRow"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.horizontalCenterOffset: -zen.rightInset / 2
         anchors.top: parent.top
         anchors.topMargin: 18 + zen.topInset
         spacing: 8
-        opacity: zen.waveOn && !player.tap && zenHover.hovered && zenHover.point.position.y < 140 ? 1 : 0
+        opacity: zen.waveOn && !zen.vizFull && !player.tap && zenHover.hovered && zenHover.point.position.y < 140 ? 1 : 0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 200 } }
         Repeater {
@@ -727,8 +790,10 @@ Item {
             Chip { required property int index; required property string modelData
                 label: modelData; on: player.waveKind === index; onClicked: player.setWave(index) }
         }
-        Chip { label: qsTr("Коробка"); on: player.spin; onClicked: player.setSpin(player.spin ? 0 : 1) }
-        Chip { label: qsTr("Диск"); on: player.disc; onClicked: player.setSpin(player.disc ? 0 : 2) }
+        // коробку и диск клип закрывает — вместо них кнопка самого клипа
+        Chip { visible: !player.clip.on; label: qsTr("Коробка"); on: player.spin; onClicked: player.setSpin(player.spin ? 0 : 1) }
+        Chip { visible: !player.clip.on; label: qsTr("Диск"); on: player.disc; onClicked: player.setSpin(player.disc ? 0 : 2) }
+        Chip { visible: player.clip.can; label: player.clip.label; on: player.clip.on; onClicked: player.clip.on || player.clip.busy ? player.clip.turnOff() : player.clip.turnOn() }
     }
     Rectangle {     // подсказка разметки руками
         visible: player.tap

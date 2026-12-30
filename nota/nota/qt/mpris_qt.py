@@ -8,12 +8,13 @@ from __future__ import annotations
 import asyncio
 import threading
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QGuiApplication
 
 from .. import mpris as M
+from ..kind import CMD
 
-M.NAME = "org.mpris.MediaPlayer2.nota_qt"   # консольная nota может работать рядом — имена не делят
+M.NAME = "org.mpris.MediaPlayer2." + CMD.replace("-", "_")
 
 
 class _ToMain(QObject):
@@ -50,6 +51,14 @@ class _App:
         self.seek_to = player.seekTo
         self.open_paths = player.open_files
 
+    def action_raise(self):
+        w = getattr(self.p, "window", None)
+        if w is not None:
+            w.setWindowStates(w.windowStates() & ~Qt.WindowState.WindowMinimized)      # не show(): развёрнутое на весь экран таким и останется
+            w.setVisible(True)
+            w.raise_()
+            w.requestActivate()
+
     @property
     def current(self):
         return None if self.p._ended else self.p.cur_idx()
@@ -61,6 +70,20 @@ class _App:
     @property
     def cfg(self):
         return self.p.cfg
+
+    @property
+    def repeat(self):
+        return self.p.repeatMode
+
+    @property
+    def shuffled(self):
+        return bool(self.p._base)
+
+    def set_repeat(self, k):
+        self.m.call.emit(self.p.setRepeat, (k,))
+
+    def set_shuffle(self, on):
+        self.m.call.emit(lambda: self.p.toggleShuffle() if on != self.shuffled else None, ())
 
     def rel_pos(self):
         return self.p.rel_pos()
@@ -83,6 +106,9 @@ class MprisQt:
         player.coverData.connect(lambda idx, data: self._do(self.m.track_changed, idx, data))
         player.pausedChanged.connect(lambda: self._do(self.m.status_changed))
         player.seeked.connect(lambda: self._do(self.m.seeked))
+        player.queueChanged.connect(lambda: self._do(self.m.modes_changed))
+        player.lyricsChanged.connect(lambda: self._do(self.m.text_changed, player.cur_idx(), "\n".join(player._lines))
+                                     if player.cur_idx() is not None else None)
         player.volumeChanged.connect(lambda: self._do(self.m.volume_changed))
 
     def _run(self):

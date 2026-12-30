@@ -1,6 +1,6 @@
 """YouTube Music: поиск, радио по песне, слова и загрузка звука. Без входа в аккаунт (этап 1).
 
-Песня качается целиком в ~/.cache/nota/youtube/audio/<videoId>.audio (обычно ~1 с), дальше нота работает с ней как с файлом.
+Песня качается целиком в ~/.cache/nota-ytm/audio/<videoId>.audio (обычно ~1 с), дальше нота работает с ней как с файлом.
 Сеть — только в фоновых потоках.
 """
 from __future__ import annotations
@@ -18,13 +18,15 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from . import library
+from .library import fits
 from .loader import Dropped, Loader
+from .net import fetch
 from .i18n import LANG, T, dec
+from .kind import NAME
 
-HOME = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "nota" / "youtube"
+HOME = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / NAME / ("youtube" if NAME == "nota" else "")
 AUDIO, ART = HOME / "audio", HOME / "art"
 VIDEO = HOME / "video"
-VIDEO_LIMIT = 1024 ** 3        # клипов держим не больше гигабайта
 LIMIT = 2 * 1024 ** 3          # больше не храним: давно не игравшее удаляется само
 VID = re.compile(r"[\w-]{11}")
 
@@ -70,12 +72,12 @@ def sound_of(t) -> tuple[str, int]:
 
 def load_track(d: dict) -> YtTrack | None:
     """Песня из library.json; незнакомые поля пропускаем."""
-    if not VID.fullmatch(str(d.get("vid", ""))):
+    if not isinstance(d, dict) or not VID.fullmatch(str(d.get("vid", ""))):
         return None
     names = {f.name for f in fields(YtTrack)}
     base = dict(title="", artist="", album="", album_artist="", track_no=0, disc_no=0, year="", duration=0.0,
                 bitrate=0, sample_rate=0, ext=".opus")
-    base.update({k: v for k, v in d.items() if k in names})
+    base.update({k: v for k, v in d.items() if k in names and fits(k, v)})
     return YtTrack(path=str(audio_file(d["vid"])), **{k: v for k, v in base.items() if k != "path"})
 
 
@@ -111,6 +113,7 @@ def _track(d: dict) -> YtTrack | None:
 
 # ---------------- запросы ----------------
 _local = threading.local()
+_page, _page_lock = {}, threading.Lock()       # который вход → заглавная страница music.youtube.com
 _auth: tuple = (0, None)       # (который вход, заголовки) — ставит account.py; None — гость
 
 
@@ -168,6 +171,19 @@ def _connect(auth: tuple, language: str):
     from ytmusicapi.exceptions import YTMusicServerError
 
     class Api(YTMusic):
+        def _send_get_request(self, url, params=None, use_base_headers=False):
+            """Номер посетителя лежит в заглавной странице, 170 КБ. ytmusicapi берёт её для каждого соединения (а оно у каждого потока своё) — хватит одного раза на вход."""
+            if not use_base_headers:
+                return super()._send_get_request(url, params)
+            with _page_lock:
+                if auth[0] not in _page:
+                    got = super()._send_get_request(url, params, True)
+                    if "VISITOR_DATA" not in got.text:
+                        return got
+                    _page.clear()
+                    _page[auth[0]] = got
+                return _page[auth[0]]
+
         def _send_request(self, endpoint, body, additionalParams=""):
             try:
                 got = super()._send_request(endpoint, body, additionalParams)
@@ -247,7 +263,7 @@ def radio(vid: str, mood="") -> list[YtTrack]:
                     RADIO_MOODS.pop(next(iter(RADIO_MOODS)))
                 RADIO_MOODS[vid] = [(n, e.get("playlistId"), e["params"]) for n, e in _chips(r, "watchEndpoint")]
             except Exception as e:  # noqa: BLE001
-                print("nota: youtube: виды похожих:", type(e).__name__, str(e)[:200])
+                print("nota: виды похожих:", type(e).__name__, str(e)[:200])
         side = threading.Thread(target=names, daemon=True)
         side.start()
         rows = [] if mood else api.get_watch_playlist(videoId=vid, radio=True, limit=25)["tracks"]
@@ -353,7 +369,7 @@ def _artist(id: str) -> dict:
         try:
             albums = api.get_artist_albums(more["browseId"], more["params"], limit=100) or albums
         except Exception as e:  # noqa: BLE001
-            print("nota: youtube: все альбомы:", str(e)[:200])
+            print("nota: все альбомы:", str(e)[:200])
 
     def discs(xs, word):
         return [dict(kind="album", id=x["browseId"], title=x.get("title") or "", song=None, pic=sized(_pic(x), 320),
@@ -414,7 +430,7 @@ def home(params="") -> list[dict]:
                     continue
                 it.update(kind="song", id=t.vid, sub=who, song=t.dump())
             elif str(c.get("browseId", "")).startswith("MPRE"):
-                it.update(kind="album", id=c["browseId"], sub=" · ".join(x for x in (c.get("type") or T("Альбом"), who) if x))
+                it.update(kind="album", id=c["browseId"], who=(c.get("artists") or [{}])[0].get("name") or "", sub=" · ".join(x for x in (c.get("type") or T("Альбом"), who) if x))
             elif c.get("playlistId"):
                 it.update(kind="playlist", id=c["playlistId"], sub=c.get("description") or T("Плейлист"))
             else:
@@ -496,6 +512,7 @@ def library() -> dict:
     """Сохранённые альбомы и исполнители — страница того же вида, что у исполнителя."""
     api = _api(LANG)
     discs = [dict(kind="album", id=x["browseId"], title=x.get("title") or "", song=None, pic=sized(_pic(x), 320),
+                  who=(x.get("artists") or [{}])[0].get("name") or "",
                   sub=" · ".join(v for v in (", ".join(a["name"] for a in x.get("artists") or [] if a.get("name")), str(x.get("year") or "")) if v))
              for x in api.get_library_albums(limit=1000) if str(x.get("browseId", "")).startswith("MPRE")]
     who, seen = [], set()
@@ -503,7 +520,7 @@ def library() -> dict:
         try:
             got = ask(limit=1000)
         except Exception as e:  # noqa: BLE001
-            print("nota: youtube: библиотека:", type(e).__name__, str(e)[:200])
+            print("nota: библиотека:", type(e).__name__, str(e)[:200])
             continue
         for x in got:
             if x.get("browseId") and x["browseId"] not in seen:
@@ -706,6 +723,7 @@ def _no_bars(data: bytes) -> bytes:
     import io
     import numpy as np
     from PIL import Image
+    Image.MAX_IMAGE_PIXELS = 30_000_000        # картинка-бомба: крошечный файл на гигабайты памяти
     try:
         im = Image.open(io.BytesIO(data)).convert("RGB")
         a = np.asarray(im).max(axis=2)
@@ -736,13 +754,11 @@ def picture(url: str, px: int) -> bytes | None:
     data = b""
     if film:
         try:
-            with urllib.request.urlopen(f"https://i.ytimg.com/vi/{film[1]}/hq720.jpg", timeout=15) as r:
-                data = r.read(20_000_000)
+            data = fetch(f"https://i.ytimg.com/vi/{film[1]}/hq720.jpg", 20_000_000)
         except OSError:
             pass                            # большого кадра у старых роликов нет
     if not data:
-        with urllib.request.urlopen(url, timeout=15) as r:
-            data = r.read(20_000_000)
+        data = fetch(url, 20_000_000)
     if film:
         data = _no_bars(data)
     _put(f, data)
@@ -757,6 +773,8 @@ def _put(f: Path, data: bytes):
 
 
 # ---------------- загрузка ----------------
+for _k in ("no_proxy", "NO_PROXY"):        # звук и клип плееры берут у загрузчика с этого же компьютера, прокси тут ни при чём
+    os.environ[_k] = ",".join(x for x in (os.environ.get(_k), "127.0.0.1") if x)
 LOADER = Loader()              # yt-dlp живёт в отдельном процессе
 
 
@@ -775,22 +793,32 @@ def explain(e: Exception) -> str:
 
 
 class Fetcher(QObject):
-    """Качает только то, что попросили последним: играющую песню и следующую."""
+    """Качает только то, что попросили последним: играющую песню и следующую. Играть можно, не дожидаясь конца."""
+    began = Signal(str, dict)         # videoId, {"began": адрес, …} — уже можно играть
     ready = Signal(str, int)          # videoId, битрейт
     failed = Signal(str, str)         # videoId, почему
 
-    def __init__(self):
+    def __init__(self, keep=True):
         super().__init__()
         self.cond = threading.Condition()
         self.wanted: list[str] = []
         self.busy: set = set()
+        self.open: dict = {}          # качается сейчас: videoId → то же, что в began
+        self.keep = keep              # хранить скачанное; нет — стирать, как только песня больше не нужна
+        self.slow = False             # сеть медленная: второй раз ту же песню, но в Premium, не просить
         self.bad: dict = {}           # не вышло: videoId → когда
         self.poor: set = set()        # с входом спросили, а звука Premium у песни нет
         self.gold = None              # есть ли у аккаунта Premium; None — ещё не ясно
         self.gold_for = -1            # для какого входа это выяснили
         QTimer.singleShot(1500, LOADER.start)
+        QTimer.singleShot(9000, lambda: (forget_videos(), self._trim()))
         for _ in range(2):            # играющая не ждёт, пока докачается следующая
             threading.Thread(target=self._work, daemon=True).start()
+
+    def look(self, vid: str):
+        """Песню, похоже, сейчас нажмут."""
+        if not self.have(vid) and vid not in self.busy:
+            LOADER.look(vid)
 
     def have(self, vid: str) -> bool:
         return audio_file(vid).exists()
@@ -811,8 +839,10 @@ class Fetcher(QObject):
         return signed() and self.gold is not False
 
     def _next(self):
-        now, rich = time.monotonic(), self._rich()
-        return next((v for v in self.wanted if v not in self.busy and now - self.bad.get(v, -1e9) > 300
+        now, rich = time.monotonic(), self._rich() and not self.slow
+        first = self.wanted[:1]
+        wait = first and first[0] in self.busy and not self.have(first[0])       # играющая ещё качается — остальные потом
+        return next((v for v in ([] if wait else self.wanted) if v not in self.busy and now - self.bad.get(v, -1e9) > 300
                      and (not self.have(v) or (rich and v not in self.poor and not best_file(v).exists()))), None)
 
     def _work(self):
@@ -822,54 +852,64 @@ class Fetcher(QObject):
                     self.cond.wait(3)             # вход в аккаунт мог появиться сам по себе
                 self.busy.add(vid)
             err, rate = "", 0
-            alive = lambda: vid in self.wanted  # noqa: E731
+            rich = [False]
+
+            def alive():
+                # нажали ту, что ещё только ищется долгим способом, — бросить и взять быстрым
+                return vid in self.wanted and not (rich[0] and vid == self.wanted[0] and vid not in self.open and not self.have(vid))
             first = bool(self.wanted) and vid == self.wanted[0] and not self.have(vid)
             # ту, что ждут прямо сейчас, — самым быстрым способом (~1 с); звук Premium (4–5 с) докачается следом, и нота на него перейдёт
             head = _auth if self._rich() and vid not in self.poor and not first else None
             try:
                 if head:
+                    rich[0] = True
                     try:
                         rate = self._get(vid, head, alive)
                     except Dropped:
                         raise
                     except Exception as e:  # noqa: BLE001      # с входом не вышло — как раньше, без него
-                        print("nota: youtube: звук Premium:", vid, str(e)[:120], "|", getattr(e, "said", ""))
+                        print("nota: звук Premium:", vid, str(e)[:120], "|", getattr(e, "said", ""))
                         self.poor.add(vid)
+                rich[0] = False
                 if not self.have(vid):
-                    try:
-                        rate = self._get(vid, None, alive)
-                    except Dropped:
-                        raise
-                    except Exception:  # noqa: BLE001      # быстрый способ не дал — полный набор
-                        rate = self._get(vid, None, alive, wide=True)
+                    rate = self._get(vid, None, alive)
             except Dropped:
                 pass
             except Exception as e:  # noqa: BLE001
                 err = explain(e)
-                print("nota: youtube:", vid, str(e)[:300])
+                print("nota:", vid, str(e)[:300])
             with self.cond:
                 self.busy.discard(vid)
+                self.open.pop(vid, None)
                 if err:
                     self.bad[vid] = time.monotonic()
+                self.cond.notify_all()
             if err:
                 self.failed.emit(vid, err)
             elif self.have(vid):
                 self._trim()
                 self.ready.emit(vid, rate)
 
-    def _get(self, vid, head, alive, wide=False) -> int:
+    def _get(self, vid, head, alive) -> int:
         t = time.monotonic()
-        d = LOADER.get(vid, "rich" if head else "wide" if wide else "plain", AUDIO / (vid + ".audio"), alive, best=best_file(vid), have=self.have(vid),
-                       cookie=head[1]["cookie"] if head else "", key=f"{head[0]}.{_renewed}" if head else 0)
+
+        def began(d):
+            self.open[vid] = d
+            d["at"] = time.monotonic()
+            self.began.emit(vid, d)
+        d = LOADER.get(vid, "rich" if head else "plain", AUDIO / (vid + ".audio"), alive, best=best_file(vid), have=self.have(vid),
+                       cookie=head[1]["cookie"] if head else "", key=f"{head[0]}.{_renewed}" if head else 0, began=began)
+        if o := self.open.get(vid):
+            self.slow = o["size"] / max(0.1, time.monotonic() - o["at"]) < 100_000
         if head and d["best"]:
             self.gold = True
         elif head:
-            print("nota: youtube: звук Premium: есть только", " ".join(d["formats"]), "|", d["said"])
+            print("nota: звук Premium: есть только", " ".join(d["formats"]), "|", d["said"])
             self.poor.add(vid)
             if self.gold is None and len(self.poor) >= 3:
                 self.gold = False              # три песни подряд без него — Premium нет, аккаунт больше не трогаем
         if head:
-            print("nota: youtube: звук:", vid, "формат", d["format"], round(d["abr"]), "кбит/с", f"за {time.monotonic() - t:.1f} с")
+            print("nota: звук:", vid, "формат", d["format"], round(d["abr"]), "кбит/с", f"за {time.monotonic() - t:.1f} с")
         return int(d["abr"] * 1000)
 
     def _trim(self):
@@ -881,18 +921,23 @@ class Fetcher(QObject):
                 pass
         total = sum(s for _, s, _ in files)
         for _, s, f in sorted(files, key=lambda x: x[0]):
-            if total <= LIMIT:
+            if total <= (LIMIT if self.keep else 0):
                 break
             if f.name[:11] not in self.wanted:
-                f.unlink(missing_ok=True)
+                try:
+                    f.unlink(missing_ok=True)
+                except OSError:                # Windows: файл ещё открыт
+                    continue
                 total -= s
+
+    def setKeep(self, keep: bool):
+        self.keep = keep
+        self._trim()
 
 
 def clip_for(t: YtTrack, own=False) -> YtTrack | None:
     """Клип песни: она сама, если это видео; иначе (own=False) — её пара или найденный по названию."""
     moving = ("MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC", "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC")
-    if video_file(t.vid).exists():
-        return t
     d = _whose(t.vid)
     if d.get("videoId") == t.vid and d.get("videoType") in moving:
         return t
@@ -958,33 +1003,18 @@ def found_lists(q: str) -> list[dict]:
     return list(out.values())
 
 
-def video_file(vid: str) -> Path:
-    return VIDEO / (vid + ".video")
+def get_video(vid: str, alive, began, thrifty=False):
+    """Картинка клипа (без звука, до 720p): адрес для плеера уходит в began. Живёт в памяти загрузчика, пока alive()."""
+    LOADER.get(vid, "picture", alive=alive, began=began, thrifty=thrifty)
 
 
-def get_video(vid: str, alive, seen) -> str:
-    """Картинка клипа (без звука, до 720p) → путь к файлу."""
-    f = video_file(vid)
-    if not f.exists():
+def forget_videos():
+    """Раньше клипы сохранялись — освободить место."""
+    for f in VIDEO.glob("*.video"):
         try:
-            LOADER.get(vid, "picture", f, alive, seen=seen)
-        except Dropped:
-            raise
-        except Exception:  # noqa: BLE001
-            LOADER.get(vid, "picture-wide", f, alive, seen=seen)
-        files = sorted(((x.stat().st_atime, x.stat().st_size, x) for x in VIDEO.glob("*.video")), key=lambda x: x[0])
-        total = sum(n for _, n, _ in files)
-        for _, n, x in files:
-            if total <= VIDEO_LIMIT:
-                break
-            if x != f:
-                x.unlink(missing_ok=True)
-                total -= n
-    try:
-        os.utime(f, (time.time(), f.stat().st_mtime))
-    except OSError:
-        pass
-    return str(f)
+            f.unlink()
+        except OSError:
+            pass
 
 
 def touch(vid: str):

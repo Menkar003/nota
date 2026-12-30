@@ -26,21 +26,21 @@ from PySide6.QtGui import QFontDatabase, QImage, QImageReader
 from PySide6.QtQuick import QQuickImageProvider
 
 from ..clip import Clip
-from .. import library, lyrics as lyr, manual, musicinfo, ytm
+from .. import icons, library, lyrics as lyr, manual, musicinfo, words as wordtime, ytm
 from .. import instruments as ins
-from ..spectrum import Spectrum
+from ..spectrum import RATE, Spectrum
 from . import session
 from .mpv import Mpv
 from .items import canvas_image
 from .index import Index
-from ..app import DEFAULTS as APP_DEFAULTS
+from ..kind import CONFIG as CONF_DIR, FILES, MODE, MODES, NAME
 from .. import i18n
 from ..i18n import T
 
-CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "nota" / "config.json"
+CONFIG = CONF_DIR / "config.json"
 QT_CONFIG = CONFIG.with_name("qt.json")     # своё: чтобы не мешать консольной nota
 MUSIC = QStandardPaths.writableLocation(QStandardPaths.MusicLocation) or "~/Music"      # «Музыка» на языке системы
-DEFAULTS = {"roots": [MUSIC, "~/Диск/Музыка"], "skip": ["voice_messages"], "volume": 70,
+DEFAULTS = {"roots": [MUSIC, "~/Диск/Музыка"], "skip": ["voice_messages", "video_files", "round_video_messages"], "volume": 70, "qt_view": "spectrum",
             "lyrics_online": True, "covers_online": True}
 SWAP_OWN = 0.5        # как часто обложка меняется переходом своего жанра (огонь у метала и т. д.)
 VIEWS = ["scene", "spectrum", "viz", "wave", "off"]
@@ -52,6 +52,36 @@ PREFETCH = 2
 LYRSYNC = Path(__file__).resolve().parents[2] / "tools" / "align.sh"   # время строк для текста без таймингов
 TAP_LAG = 0.12   # палец отстаёт от уха
 LEAD = 0.35   # строка начинает въезжать раньше: анимация ~0,4 с кончается как раз к голосу
+
+
+def _num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+_strs = lambda v: [x for x in v if isinstance(x, str)] if isinstance(v, list) else None
+# настройка → проверенное значение или None (тогда обычное): испорченный файл не должен мешать ноте открыться
+CFG_CHECK = dict(volume=lambda v: min(130.0, max(0.0, float(v))) if _num(v) else None, qt_spin=lambda v: int(v) if isinstance(v, bool) or _num(v) else None,
+                 qt_view=lambda v: v if isinstance(v, str) else None, look=lambda v: v if isinstance(v, dict) else None,
+                 scenes_off=_strs, roots=_strs, skip=_strs, hide=_strs,
+                 scenes=lambda v: {k: x for k, x in v.items() if isinstance(x, str)} if isinstance(v, dict) else None,
+                 lyrics_offsets=lambda v: {k: x for k, x in v.items() if _num(x)} if isinstance(v, dict) else None)
+
+
+def read_cfg(base: dict) -> dict:
+    """Настройки из файлов поверх обычных; негодные значения пропускаются."""
+    cfg = dict(base)
+    for f in (CONFIG, QT_CONFIG):
+        try:
+            d = json.loads(f.read_text())
+        except (OSError, ValueError, RecursionError):
+            continue
+        for k, v in d.items() if isinstance(d, dict) else ():
+            good = CFG_CHECK[k](v) if k in CFG_CHECK else v
+            if good is None:
+                print("nota: негодная настройка пропущена:", k, repr(v)[:60])
+            else:
+                cfg[k] = good
+    return cfg
 
 
 def cover_accent(img) -> str:
@@ -79,6 +109,7 @@ def mix(c1: str, c2: str, f: float) -> str:
 def cover_backdrop(img, accent: str) -> QImage:
     """Размытая обложка для фона окна. Считается один раз на песню (в потоке), видеокарту не грузит."""
     from PIL import Image, ImageEnhance, ImageFilter
+    Image.MAX_IMAGE_PIXELS = 30_000_000        # картинка-бомба: крошечный файл на гигабайты памяти
     img = img.convert("RGB")
     w, h = img.size
     ch = min(h, w * 10 // 16)
@@ -96,17 +127,17 @@ def cover_backdrop(img, accent: str) -> QImage:
     return QImage(out.data, 960, 600, 960 * 3, QImage.Format_RGB888).copy()
 
 
-WAVE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "nota" / "wave"
+WAVE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / NAME / "wave"
 WAVE_N = 400
 COVER_DIR = WAVE_DIR.with_name("cover-1600")      # ужатые большие обложки
 
 
-def wave_peaks(pcm) -> list[float]:
-    """Громкость песни, WAVE_N кусочков 0..1."""
-    if len(pcm) < WAVE_N * 10:
+def wave_peaks(pcm, whole=0) -> list[float]:
+    """Громкость песни, WAVE_N кусочков 0..1. whole — сколько в песне отсчётов, если звук пришёл не весь."""
+    m = max(whole, len(pcm)) // WAVE_N
+    if m < 10:
         return []
-    m = len(pcm) // WAVE_N
-    rms = np.array([np.sqrt(np.mean(pcm[i * m:(i + 1) * m].astype(np.float32) ** 2)) for i in range(WAVE_N)])
+    rms = np.array([np.sqrt(np.mean(pcm[i * m:(i + 1) * m].astype(np.float32) ** 2)) if len(pcm) >= (i + 1) * m else 0 for i in range(WAVE_N)])
     top = float(rms.max())
     return [round(float(x), 3) for x in (rms / top) ** 1.3] if top > 0 else []
 
@@ -138,7 +169,7 @@ def prop(typ, name, notify):
 
 # свой вид: accent, bg, sung — "#rrggbb" или "" (от обложки); corner — во сколько раз круглее углы; back — яркость размытой обложки;
 # side — темнота левой колонки; tile — ширина плитки; strip — wave / line; font, words — шрифт ноты и слов; wsize — размер слов; align — left / center
-LOOK = dict(accent="", bg="", sung="", corner=1.0, back=1.0, side=0.22, tile=210.0, strip="wave", font="Noto Sans", words="Inter", wsize=1.0, align="left")
+LOOK = dict(accent="", bg="", sung="", corner=1.0, back=1.0, side=0.22, tile=210.0, strip="wave", font="Noto Sans", words="Inter", wsize=1.0, align="left", glow="bright")
 LOOK_RANGE = dict(corner=(0, 2), back=(0, 1), side=(0, 0.7), tile=(140, 380), wsize=(0.6, 1.5))
 LOOK_FONTS = ["Noto Sans", "Inter", "Montserrat", "Nunito", "Comfortaa", "PT Serif", "Playfair Display", "Oswald", "Unbounded", "Caveat", "JetBrains Mono"]
 
@@ -159,7 +190,7 @@ def look_value(key, v):
         return round(min(hi, max(lo, float(v))), 3) if ok else None
     if key in ("font", "words"):
         return v if v in look_fonts() else None
-    return v if (key, v) in (("strip", "wave"), ("strip", "line"), ("align", "left"), ("align", "center")) else None
+    return v if (key, v) in (("strip", "wave"), ("strip", "line"), ("align", "left"), ("align", "center"), ("glow", "off"), ("glow", "soft"), ("glow", "bright")) else None
 
 
 class Player(QObject):
@@ -195,13 +226,7 @@ class Player(QObject):
 
     def __init__(self, files: list[str], cover_provider: CoverProvider, resume: dict | None = None):
         super().__init__()
-        self.cfg = dict(APP_DEFAULTS)
-        self.cfg.update(DEFAULTS)
-        for f in (CONFIG, QT_CONFIG):
-            try:
-                self.cfg.update(json.loads(f.read_text()))
-            except Exception:
-                pass
+        self.cfg = read_cfg(DEFAULTS)
         self.covers = cover_provider
         self.tracks: list[library.Track] = []
         self.order: list[int] = []
@@ -217,12 +242,25 @@ class Player(QObject):
         self.auto: set = set()        # песни, которые добавило автовоспроизведение
         self.yt_played = 0
         self._startAt = self._loadAt = 0.0
+        self._live = ""               # адрес, с которого играет ещё не докачанная песня
+        self._seen = 0.0              # докуда доиграли: место, с которого продолжить после обрыва
+        self._torn = ("", -9.0)       # (videoId, секунда) прошлого обрыва
+        self._pressed = None          # когда нажали: в журнал пишется, через сколько пошёл звук
         self.gen = 0
         self.repeat_all = self.repeat_one = False
         self._repKeep = False         # «повторять всё» включили кнопкой — и для следующего списка
         self._moods, self._mood = [], ""      # каких похожих можно попросить и каких попросили
         self.hated: set = set()       # «не нравится» — в похожие не ставить
         self.index = Index(self.cfg)
+        self._lucky = None             # песня, с которой начнётся «перемешать» (shuffle_soon)
+        self._icon = self.cfg.get("icon") if self.cfg.get("icon") in icons.KINDS else "classic"
+        self._iconPics, self._iconLock, self._iconAsked = {}, threading.Lock(), self._icon == "classic"
+        self._iconsReady.connect(self._on_icons)
+        self._remapLater = QTimer(self, singleShot=True, interval=7000)
+        self._remapLater.timeout.connect(self._remap)
+        if self._icon != "classic":            # тему могли сменить, а установщик — вернуть ярлык
+            QTimer.singleShot(1500, self, lambda: self._icons_go(self._icon))
+        self.tracks = self.index.tracks
         self._page = "library"
         self._loaded = False
         self._pending: list = []
@@ -287,13 +325,17 @@ class Player(QObject):
         self.spec = Spectrum()
         self.scene = ins.Scene()
         self.analyzer = ins.Analyzer()
-        self.fetch = ytm.Fetcher()
+        self.fetch = ytm.Fetcher(self.cfg.get("yt_keep", True) is not False)
         self._clip = Clip(self)
+        self.fetch.began.connect(self._on_began)
         self.fetch.ready.connect(self._on_audio)
         self.fetch.failed.connect(self._on_audio_fail)
         self._radioReady.connect(self._on_radio)
         self._slow = QTimer(self, singleShot=True, interval=900)      # быстрая загрузка — без надписи
-        self._slow.timeout.connect(lambda: self.showToast(T("загружаю…")) if self._waiting else None)
+        self._slow.timeout.connect(lambda: self.showToast(T("загружаю…")) if self._waiting or (self._live and self._pressed) or self.mpv.props.get("paused-for-cache") else None)
+        self._hoverT = QTimer(self, singleShot=True, interval=250)     # задержались мышью на песне — взять ссылку заранее
+        self._hoverT.timeout.connect(self._hovered)
+        self._hoverI, self._hoverLast = "", 0.0
         self.analyzer.on_done = lambda uid: self._instrDone.emit(uid)
         self.scene_item = None
         self.spec_item = None
@@ -331,6 +373,8 @@ class Player(QObject):
     # ---------------- очередь ----------------
     def _read_paths(self, files) -> list:
         """Файлы и папки → песни (папки целиком, .cue раскрываются)."""
+        if not FILES:
+            return []
         paths = []
         for f in files:
             f = os.path.abspath(os.path.expanduser(f))
@@ -346,7 +390,7 @@ class Player(QObject):
     def _load(self, files):
         self.index.load()
         if self._resume and not files:          # в очереди были файлы не из библиотеки — прочитать их снова
-            lost = {u for u in self._resume["order"] if u not in self.index.path_idx}
+            lost = {u for u in self._resume["order"] if u not in (self.index._new or self.index).path_idx and not u.startswith("yt:")}
             paths = {u if os.path.exists(u) else u.rpartition("#")[0] for u in lost}
             self._resumeExtra = [t for t in self._read_paths(sorted(x for x in paths if x and os.path.exists(x))) if t.uid in lost]
         self._libraryReady.emit(self._read_paths(files) if files else [])
@@ -386,11 +430,12 @@ class Player(QObject):
         return self.rel_pos() if self.mpv.props.get("time-pos") is not None and time.monotonic() - self._loadAt > 1 else self._startAt
 
     def _on_library(self, extra):
+        self.index.adopt()
         self.tracks = self.index.tracks
         self._loaded = True
         self.index.add_files(session.read_yt())
         self.libraryLoaded.emit()
-        if self._resume and not extra and not any(m == "play" for _, m in self._pending):
+        if self._resume and not extra and not self.order and not any(m == "play" for _, m in self._pending):
             self._restore()
         for tracks, mode in self._pending:
             self._on_files(tracks, mode)
@@ -408,6 +453,9 @@ class Player(QObject):
         self._base = list(idxs) if shuffle else []
         self._listed = list(idxs)
         if shuffle:
+            if self._lucky in idxs:                 # её уже начали грузить, пока мышь вели к кнопке
+                start = idxs.index(self._lucky)
+            self._lucky = None
             first = idxs.pop(start)
             random.shuffle(idxs)
             idxs.insert(0, first)
@@ -421,6 +469,14 @@ class Player(QObject):
         self.play_at(start)
         gen = self.gen
         QTimer.singleShot(50, self, lambda: gen == self.gen != self._moodGen and self._set_moods([], ""))      # похожие могли прийти раньше
+
+    def shuffle_soon(self, idxs):
+        """Навели на «Перемешать»: выбрать первую песню и начать её грузить — нажмут, а она уже тут."""
+        idxs = [i for i in idxs if self.index.is_yt(i)]
+        if not idxs or self._waiting or self._lucky in idxs:
+            return
+        self._lucky = random.choice(idxs)
+        self.fetch.want(list(dict.fromkeys([*self.fetch.wanted[:2], self.tracks[self._lucky].vid])))
 
     def upcoming(self) -> list[tuple[int, bool]]:
         """Что играет дальше: (номер песни, добавлена ли руками)."""
@@ -571,9 +627,14 @@ class Player(QObject):
             at = 0.0
         self._startAt, self._loadAt = at, time.monotonic()
         yt = isinstance(tr, ytm.YtTrack)
-        self._waiting = None
+        self._waiting, self._live = None, ""
+        self._pressed = time.monotonic() if yt and not paused else None
+        self._seen = at
         if yt and self.fetch.have(tr.vid):
             self._start_audio(tr, at)
+        elif yt and tr.vid in self.fetch.open:         # уже качается про запас
+            self.fetch.want([tr.vid], retry=True)
+            self._start_audio(tr, at, self.fetch.open.get(tr.vid))
         elif yt:
             self._waiting = (tr.vid, at)
             self.fetch.want([tr.vid], retry=True)
@@ -637,26 +698,103 @@ class Player(QObject):
 
         def rest():                    # чуть позже нажатия: иначе потоки отбирают время у первого кадра — видно рывок
             if gen == self.gen:
-                threading.Thread(target=self._fetch_cover, args=(gen, None if ready else idx, near), daemon=True).start()
-                threading.Thread(target=self._fetch_lyrics, args=(gen, tr, online_l), daemon=True).start()
+                cover = lambda *a: gen == self.gen and threading.Thread(target=self._fetch_cover, args=(gen, *a), daemon=True).start()
+                if not ready:
+                    (self.afterSound if self.fetch.slow else lambda do: do())(lambda: cover(idx))
+                self.afterSound(lambda: cover(None, near))
+                self.afterSound(lambda: gen == self.gen and threading.Thread(target=self._fetch_lyrics, args=(gen, tr, online_l), daemon=True).start())
         QTimer.singleShot(60, rest)
 
     # ---------------- волна песни ----------------
     # ---------------- загрузка ----------------
-    def _start_audio(self, tr, at):
-        tr.path = str(ytm.audio_file(tr.vid))          # мог появиться файл получше
-        tr.ext, tr.bitrate = ytm.sound_of(tr)
-        if at:
-            self.mpv.cmd("loadfile", tr.path, "replace", -1, f"start={at:.3f}")
+    keepChanged = Signal()
+    keepSongs = Property(bool, lambda self: self.fetch.keep, notify=keepChanged)
+
+    @Slot(bool)
+    def setKeepSongs(self, on):
+        """Хранить песни с YouTube на диске. Нет — стирать всё, кроме играющей и следующей."""
+        self.cfg["yt_keep"] = on
+        self._save({"yt_keep": on})
+        self.fetch.setKeep(on)
+        self.keepChanged.emit()
+
+    @Slot(int)
+    def hover(self, i):
+        """Мышь на песне (-1 — ушла)."""
+        self.hover_vid(self.tracks[i].vid if 0 <= i < len(self.tracks) and self.index.is_yt(i) else "")
+
+    def hover_vid(self, vid):
+        self._hoverI = vid
+        if vid:
+            self._hoverT.start()
+
+    def _hovered(self):
+        vid, now = self._hoverI, time.monotonic()
+        if vid and (self.cur_idx() is None or vid != getattr(self.tracks[self.cur_idx()], "vid", "")):
+            if now - self._hoverLast < 1:              # водят по списку — не спрашивать про каждую
+                self._hoverT.start()
+                return
+            self._hoverLast = now
+            self.fetch.look(vid)
+
+    def _on_began(self, vid, d):
+        """Песню ещё качают, а играть уже можно."""
+        if self._waiting and self._waiting[0] == vid:
+            at, self._waiting = self._waiting[1], None
+            tr = self.tracks[self.cur_idx()]
+            self._start_audio(tr, at, d)
+            self._meta = " · ".join(x for x in (tr.year, tr.fmt) if x)
+            self.trackChanged.emit()
+        elif self._live and vid == self.tracks[self.cur_idx()].vid and d["began"] != self._live:       # новая ссылка дала другой файл
+            self._start_audio(self.tracks[self.cur_idx()], self.rel_pos(), d)
+
+    def _go_on(self) -> bool:
+        """Недокачанная песня оборвалась — взять снова и дальше с того же места."""
+        tr = self.tracks[self.cur_idx()]
+        if not self._live or not tr.duration or self._seen > tr.duration - 5 or (self._torn[0] == tr.vid and self._seen < self._torn[1] + 1):
+            return False
+        print(f"nota: обрыв: {tr.vid} на {self._seen:.0f} с")
+        self._torn = (tr.vid, self._seen)
+        if self.fetch.have(tr.vid):
+            self._start_audio(tr, self._seen)
         else:
-            self.mpv.cmd("loadfile", tr.path, "replace")
+            self._live, self._waiting = "", (tr.vid, self._seen)
+            self.fetch.want([tr.vid], retry=True)
+            self._slow.start()
+        return True
+
+    def _sounds(self):
+        """Звук пошёл."""
+        if self._pressed is not None:
+            took, d = time.monotonic() - self._pressed, self.fetch.open.get(self.tracks[self.cur_idx()].vid)
+            print(f"nota: нажал → звук {took:.1f} с" + (f", из них ссылка {d['took']:.1f} с" if self._live and d else "") + ("" if self._live else ", песня была готова"))
+            self._pressed = None
+        if self._toast == T("загружаю…"):
+            self.showToast("")
+
+    def _start_audio(self, tr, at, live=None):
+        """live — ответ загрузчика о песне, которая ещё качается."""
+        self._live = live["began"] if live else ""
+        if live:
+            tr.path = str(ytm.best_file(tr.vid) if live["best"] else ytm.AUDIO / (tr.vid + ".audio"))        # таким файл станет
+            tr.ext, tr.bitrate = ".m4a" if live["format"][:3] in ("140", "141") else ".opus", int(live["abr"] * 1000) or tr.bitrate
+            self._slow.start()
+        else:
+            tr.path = str(ytm.audio_file(tr.vid))          # мог появиться файл получше
+            tr.ext, tr.bitrate = ytm.sound_of(tr)
+        src = self._live or tr.path
+        if at:
+            self.mpv.cmd("loadfile", src, "replace", -1, f"start={at:.3f}")
+        else:
+            self.mpv.cmd("loadfile", src, "replace")
         self._loadAt = time.monotonic()
         self._fails = 0
         ytm.touch(tr.vid)
         self._wave_soon(self.gen, tr)
         tr.played = time.time()
         self.yt_played += 1
-        QTimer.singleShot(110, self, self.libraryChanged.emit)
+        i = self.cur_idx()
+        QTimer.singleShot(110, self, lambda: (FILES or self.index.keep(i)) and self.libraryChanged.emit())
 
     def _on_audio(self, vid, rate):
         i = self.index.path_idx.get("yt:" + vid)
@@ -682,6 +820,7 @@ class Player(QObject):
             return
         tr.path = f
         tr.ext, tr.bitrate = ytm.sound_of(tr)
+        self._live = ""
         self.mpv.cmd("loadfile", f, "replace", -1, f"start={at + 0.05:.3f}")
         self._loadAt = time.monotonic()
         self._meta = " · ".join(x for x in (tr.year, tr.fmt) if x)
@@ -719,6 +858,14 @@ class Player(QObject):
         self.radio = True
         QTimer.singleShot(90, self, self._more)
 
+    def afterSound(self, do, till=0.0):
+        """Слова, лайк, похожие — сотни килобайт ответов: на медленной сети пусть сначала зазвучит сама песня. Дольше 6 с не ждать."""
+        till = till or time.monotonic() + 6
+        if self._pressed is not None and time.monotonic() < till:
+            QTimer.singleShot(60, self, lambda: self.afterSound(do, till))
+        else:
+            do()
+
     autoplay = Property(bool, lambda self: bool(self.cfg.get("autoplay", True)), notify=viewChanged)
     autoCan = Property(bool, lambda self: 0 <= self.opos < len(self.order) and isinstance(self.tracks[self.cur_idx()], ytm.YtTrack), notify=trackChanged)
 
@@ -738,7 +885,12 @@ class Player(QObject):
     @Slot()
     def cycleRepeat(self):
         """Кнопка повтора: выключен → весь список → одна песня → выключен."""
-        k = (self.repeatMode + 1) % 3
+        self.setRepeat((self.repeatMode + 1) % 3)
+
+    def setRepeat(self, k: int):
+        """0 — выключен, 1 — весь список, 2 — одна песня (так его ставят и снаружи: панель рабочего стола, playerctl)."""
+        if k == self.repeatMode:
+            return
         self.repeat_one, self.repeat_all = k == 2, k == 1
         self._repKeep = k == 1
         self._radioFor = ""
@@ -788,11 +940,11 @@ class Player(QObject):
             try:
                 got = ytm.radio(tr.vid, mood) if mood else ytm.radio(tr.vid)
             except Exception as e:  # noqa: BLE001
-                print("nota: youtube: радио:", str(e)[:200])
+                print("nota: радио:", str(e)[:200])
                 got = None
             if mood == self._mood:             # пока ждали, попросили других
                 self._radioReady.emit(n, got)
-        threading.Thread(target=go, daemon=True).start()
+        self.afterSound(lambda: self.order and self.order[0] == n and threading.Thread(target=go, daemon=True).start())
 
     def _on_radio(self, first, got):
         if not self.radio or not self.order or self.order[0] != first:
@@ -829,7 +981,10 @@ class Player(QObject):
             stamp = os.stat(tr.path).st_mtime_ns
         except OSError:
             stamp = 0
-        f = WAVE_DIR / (hashlib.sha1(f"{tr.uid}|{stamp}|{tr.start:.2f}|{tr.end:.2f}".encode()).hexdigest() + ".json")
+
+        def wave_of(stamp):
+            return WAVE_DIR / (hashlib.sha1(f"{tr.uid}|{stamp}|{tr.start:.2f}|{tr.end:.2f}".encode()).hexdigest() + ".json")
+        f = wave_of(stamp)
         try:
             wave = json.loads(f.read_text())
         except Exception:
@@ -837,9 +992,29 @@ class Player(QObject):
         self._wave = wave
         self.waveChanged.emit()
 
+        live, whole = self._live, int(tr.duration * RATE)
+
+        def part(pcm):
+            if peaks := wave_peaks(pcm, whole):
+                self._waveReady.emit(gen, peaks)
+
         def done(pcm):
-            peaks = wave_peaks(pcm)
+            nonlocal f
+            cut = live and len(pcm) < whole * 0.97
+            peaks = wave_peaks(pcm, whole if cut else 0)
             if not peaks:
+                return
+            if live and not cut:                       # волна хранится под временем готового файла
+                for _ in range(20):
+                    try:
+                        f = wave_of(os.stat(tr.path).st_mtime_ns)
+                        break
+                    except OSError:
+                        time.sleep(0.1)
+                else:
+                    cut = True
+            if cut:
+                self._waveReady.emit(gen, peaks)
                 return
             try:
                 WAVE_DIR.mkdir(parents=True, exist_ok=True)
@@ -849,7 +1024,10 @@ class Player(QObject):
             except OSError:
                 pass
             self._waveReady.emit(gen, peaks)
-        self.spec.load(tr.path, tr.start, tr.end, None if wave else done)
+        if live:
+            self.spec.load(live + "?p", 0, 0, done, part)
+        else:
+            self.spec.load(tr.path, tr.start, tr.end, None if wave else done)
 
     def _on_wave(self, gen, peaks):
         if gen == self.gen:
@@ -881,6 +1059,7 @@ class Player(QObject):
                 self._coverMem[key] = got = self._coverMem.pop(key)       # свежая — в конец
                 return got
         from PIL import Image
+        Image.MAX_IMAGE_PIXELS = 30_000_000        # картинка-бомба: крошечный файл на гигабайты памяти
         data = accent = back = None
         img = QImage()
         small = COVER_DIR / (key + ".jpg")
@@ -1006,10 +1185,29 @@ class Player(QObject):
             res = lyr.find(tr.uid, tr.artist or tr.album_artist, tr.title, tr.album, tr.duration, online)
         except Exception:
             res = None
+        ask = online and not (res and (res.instrumental or res.tag not in ("", "low")))      # точного времени букв ещё нет
+        if ask and res:
+            res.asking = True
         self._lyricsReady.emit(gen, res)
+        if not ask:
+            return
+        try:                       # текст уже на экране, время слов догоняет
+            new = wordtime.fetch(tr.uid, tr.artist or tr.album_artist, tr.title, tr.album, tr.duration)
+            got = lyr.find(tr.uid, tr.artist or tr.album_artist, tr.title, tr.album, tr.duration, False) if new else None
+        except Exception as e:  # noqa: BLE001
+            print("нота: время слов:", type(e).__name__, str(e)[:120])
+            got = None
+        if res:
+            res.asking = False
+        if got or res:
+            self._lyricsReady.emit(gen, got if got and got.tag in ("words", "manual") else res)
 
     def _on_lyrics(self, gen, res):
         if gen != self.gen:
+            return
+        if res is not None and res is self.lyrics:      # время слов не нашлось: текст прежний, можно разбирать голос
+            if not self._tap and res.lines and not res.instrumental and not res.tag and (not res.synced or res.source == "auto" or self._page == "zen"):
+                self._auto_sync(gen)
             return
         if self._tap:
             return                 # идёт разметка руками — текст под рукой не менять
@@ -1024,7 +1222,7 @@ class Player(QObject):
             self._lines = [t or "♪" for _, t in res.lines]
             if res.source == "heard":
                 self.showToast(T("слова на слух — могут быть ошибки"))
-            if not res.tag and (not res.synced or res.source == "auto" or self._page == "zen"):
+            if not res.tag and not res.asking and (not res.synced or res.source == "auto" or self._page == "zen"):
                 self._auto_sync(gen)
         self._line = -1
         self.lyricsChanged.emit()
@@ -1098,7 +1296,11 @@ class Player(QObject):
     # ---------------- mpv ----------------
     def _mpv_event(self, msg):
         ev = msg.get("event")
-        if ev == "end-file" and msg.get("reason") in ("eof", "error"):
+        if ev == "playback-restart":
+            self._sounds()
+        elif ev == "end-file" and msg.get("reason") in ("eof", "error"):
+            if self._live and self._go_on():
+                return
             if self.repeat_one and self.order and msg.get("reason") == "eof":
                 self.play_at(self.opos)
             elif self.opos + 1 < len(self.order) or self.repeat_all:
@@ -1107,7 +1309,15 @@ class Player(QObject):
                 self._finish()
         elif ev == "property-change":
             n = msg["name"]
-            if n == "pause":
+            if n == "time-pos":
+                if msg.get("data") is not None:
+                    self._seen = float(msg["data"])
+            elif n == "paused-for-cache":
+                if msg.get("data"):
+                    self._slow.start()
+                elif self._toast == T("загружаю…"):
+                    self.showToast("")
+            elif n == "pause":
                 self._set("paused", bool(msg.get("data")))
                 self.pausedChanged.emit()
             elif n == "volume" and msg.get("data") is not None:
@@ -1361,7 +1571,7 @@ class Player(QObject):
         if p != self._page:
             self._page = p
             self.pageChanged.emit()
-            if p == "zen" and self.lyrics and self.lyrics.lines and not self.lyrics.tag:
+            if p == "zen" and self.lyrics and self.lyrics.lines and not self.lyrics.tag and not self.lyrics.asking:
                 self._auto_sync(self.gen)      # буквы и проверка времени — для песни, которую смотрят
 
     @Slot()
@@ -1429,7 +1639,7 @@ class Player(QObject):
     def _off_key(self, uid) -> str:
         """Время исправлено по голосу или руками — прежний ручной сдвиг [ ] к нему уже не относится."""
         tag = self.lyrics.tag if self.lyrics else ""
-        return uid + {"ok": "|a", "shift": "|a", "manual": "|m"}.get(tag, "")
+        return uid + {"ok": "|a", "shift": "|a", "words": "|w", "manual": "|m"}.get(tag, "")
 
     # ---------------- буквы / строка, разметка руками ----------------
     @Slot()
@@ -1539,6 +1749,28 @@ class Player(QObject):
     def _scene_on(self) -> bool:
         return ins.has_backdrop(self.scene) and self._sceneOn
 
+    reportReady = Signal(str)
+    _reported = ""
+
+    @Slot(str, str)
+    def report(self, words, kind="problem"):
+        """Собрать репорт: файл в «Загрузки», сразу в буфер обмена и показать в «Файлах»."""
+        from PySide6.QtCore import QMimeData, QUrl
+        from PySide6.QtGui import QGuiApplication
+        from .. import report
+        try:
+            f = report.save(self, words, kind)
+        except OSError as e:
+            self.showToast(T("не вышло записать файл: {0}").format(e.strerror))
+            return
+        m = QMimeData()
+        m.setUrls([QUrl.fromLocalFile(str(f))])
+        m.setData("x-special/gnome-copied-files", b"copy\n" + f.as_uri().encode())
+        QGuiApplication.clipboard().setMimeData(m)
+        self._reported = f.name
+        self.reportReady.emit(str(f))
+        self.showToast(T("файл готов и уже в буфере — вставь его в чат (Ctrl+V)"))
+
     lang = Property(str, lambda self: i18n.LANG, constant=True)
 
     @Slot(str)
@@ -1547,6 +1779,75 @@ class Player(QObject):
         if lang not in i18n.NAMES or lang == i18n.LANG:
             return
         self._save({"lang": lang})
+        self._reopen()
+
+    # ---------- значок в доке ----------
+    iconsChanged = Signal()
+    _iconsReady = Signal(object, object)
+    icon = Property(str, lambda self: self._icon, notify=iconsChanged)
+    iconPics = Property("QVariantMap", lambda self: self._iconPics, notify=iconsChanged)
+
+    @Slot()
+    def loadIcons(self):
+        self._icons_go(None)
+
+    @Slot(str)
+    def setIcon(self, kind):
+        if kind in icons.KINDS:
+            self._icon = kind
+            self._save({"icon": kind})
+            self.iconsChanged.emit()
+            self._icons_go(kind)
+
+    def _icons_go(self, kind):
+        def go():           # отдельно: систему о цвете и теме спрашиваем через D-Bus
+            with self._iconLock:
+                pics, ok = {}, None
+                try:
+                    pics = {k: str(icons.picture(k)) for k in icons.KINDS}
+                    if kind is not None and kind == self._icon:
+                        ok = icons.apply(kind)
+                except Exception as e:  # noqa: BLE001 — без значка нота играет как обычно
+                    print("nota: значок:", e)
+                    ok = False if kind is not None else None
+            self._iconsReady.emit(pics, ok)
+        threading.Thread(target=go, daemon=True).start()
+
+    def _on_icons(self, pics, ok):
+        if pics:
+            from PySide6.QtCore import QUrl
+            self._iconPics = {k: QUrl.fromLocalFile(f).toString() for k, f in pics.items()}
+            from PySide6.QtGui import QGuiApplication, QIcon
+            QGuiApplication.setWindowIcon(QIcon(pics[self._icon]))
+        if ok is False and self._iconAsked and os.name != "nt":
+            self.showToast(T("значок не поменялся: не нашёл ярлык ноты"))
+        elif ok and self._iconAsked and "gnome" in os.environ.get("XDG_CURRENT_DESKTOP", "").lower():
+            self._remapLater.start()             # GNOME перечитывает ярлыки через 5 секунд; выбрали ещё раз — ждать заново
+        self._iconAsked = True
+        self.iconsChanged.emit()
+
+    def _remap(self):
+        """GNOME держит открытое окно за старым значком, пока его не покажут заново: спрятать и тут же показать. Музыка не прерывается."""
+        from PySide6.QtGui import QGuiApplication
+        for w in QGuiApplication.topLevelWindows():
+            if w.isVisible() and w.title():
+                how = w.windowStates()
+                app, quits = QGuiApplication.instance(), QGuiApplication.quitOnLastWindowClosed()
+                app.setQuitOnLastWindowClosed(False)
+                w.hide()
+                QTimer.singleShot(60, w, lambda w=w, how=how: (w.setWindowStates(how), w.setVisible(True), app.setQuitOnLastWindowClosed(quits)))
+
+    music = Property(str, lambda self: MODE, constant=True)          # yt / both / files, см. kind.py
+
+    @Slot(str)
+    def setMusic(self, mode):
+        """Только YouTube Music, он и своя музыка или наоборот. Библиотеку читают при запуске, поэтому нота открывается заново."""
+        if mode not in MODES or mode == MODE:
+            return
+        self._save({"music": mode})
+        self._reopen()
+
+    def _reopen(self):
         i18n.again = True
         os.environ["NOTA_PLAY"] = "0" if self._paused else "1"
         from PySide6.QtCore import QCoreApplication
@@ -1763,14 +2064,24 @@ class Player(QObject):
             d = json.loads(QT_CONFIG.read_text())
         except Exception:
             d = {}
+        d = d if isinstance(d, dict) else {}
         d.update(upd)
         QT_CONFIG.parent.mkdir(parents=True, exist_ok=True)
         QT_CONFIG.write_text(json.dumps(d, ensure_ascii=False, indent=2))
 
     def close(self):
         ytm.LOADER.close()
+        from PySide6.QtGui import QGuiApplication
+        try:                               # репорт ещё в буфере: убрать, иначе Qt удалит его уже после Python — падение
+            if self._reported and any(u.fileName() == self._reported for u in QGuiApplication.clipboard().mimeData().urls()):
+                QGuiApplication.clipboard().clear()
+        except Exception:  # noqa: BLE001
+            pass
         self._stop_sync()
         self._save({"volume": int(self._volume + 0.5), "look": self._look})
         self.timer.stop()
         self.mpv.stop()
+        if not self.fetch.keep:
+            self.fetch.wanted = []
+            self.fetch.setKeep(False)
         self.analyzer.close(kill=True)

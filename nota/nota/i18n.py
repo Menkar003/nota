@@ -9,9 +9,10 @@ import os
 import re
 import sys
 from pathlib import Path
+from .kind import NAME
 
 NAMES = {"ru": "Русский", "uk": "Українська", "en": "English"}
-FILE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "nota" / "qt.json"
+FILE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / NAME / "qt.json"
 again = False
 
 
@@ -28,11 +29,14 @@ def _pick() -> str:
     if env in NAMES:
         return env
     lang = _load(FILE).get("lang")
-    if lang in NAMES:
+    if isinstance(lang, str) and lang in NAMES:
         return lang
     if FILE.is_file():                       # нотой уже пользовались, когда она была только русской
         return "ru"
     loc = next((v for k in ("LC_ALL", "LC_MESSAGES", "LANG") if (v := os.environ.get(k))), "")[:2].lower()
+    if not loc and sys.platform == "win32":  # язык самой Windows
+        import ctypes
+        loc = {0x19: "ru", 0x22: "uk", 0x23: "be", 0x3F: "kk"}.get(ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF, "")
     return {"uk": "uk", "ru": "ru", "be": "ru", "kk": "ru"}.get(loc, "en")
 
 
@@ -71,7 +75,7 @@ def dec(s: str) -> str:
 def install(app):
     """Перевод для qsTr в QML. Звать до загрузки окна; app держит переводчик живым."""
     d = _load(FILE)
-    if d.get("lang") not in NAMES and "NOTA_LANG" not in os.environ:      # запомнить выбор первого запуска
+    if str(d.get("lang")) not in NAMES and "NOTA_LANG" not in os.environ:      # запомнить выбор первого запуска
         FILE.parent.mkdir(parents=True, exist_ok=True)
         FILE.write_text(json.dumps(dict(d, lang=LANG), ensure_ascii=False, indent=2))
     print("нота: язык", LANG)
@@ -96,4 +100,5 @@ def reopen():
         os.environ.pop("NOTA_LANG", None)
         start = os.environ.get("NOTA_START")
         sys.stdout.flush()
-        os.execv(sys.executable, [sys.executable, "-u", *([start] if start else ["-m", "nota.qt"])])
+        from .win import rerun
+        rerun(start)

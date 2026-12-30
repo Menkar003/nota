@@ -16,8 +16,10 @@ from PySide6.QtCore import Property, QObject, Signal, Slot
 
 from . import ytm
 from .i18n import T
+from .win import WIN
+from .kind import NAME
 
-FILE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "nota" / "account.json"
+FILE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / NAME / "account.json"
 NAMES = {"firefox": "Firefox", "brave": "Brave", "chrome": "Google Chrome", "chromium": "Chromium",
          "vivaldi": "Vivaldi", "edge": "Microsoft Edge", "opera": "Opera"}
 DIRS = {"firefox": ("mozilla/firefox",), "brave": ("BraveSoftware/Brave-Browser",), "chrome": ("google-chrome",),
@@ -30,6 +32,10 @@ class NoLogin(Exception):
 
 def browsers() -> list[dict]:
     """Браузеры, у которых на этом компе есть профиль."""
+    if WIN:                      # Chrome, Edge и Brave в Windows вход другим программам не отдают
+        roots = [Path(os.environ.get("APPDATA", "")) / "Mozilla/Firefox",
+                 *Path(os.environ.get("LOCALAPPDATA", "")).glob("Packages/Mozilla.Firefox_*/LocalCache/Roaming/Mozilla/Firefox")]
+        return [dict(id="firefox", name=NAMES["firefox"])] if any(next(r.glob("Profiles/*/cookies.sqlite"), None) for r in roots) else []
     conf = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     out = []
     for b, dirs in DIRS.items():
@@ -52,7 +58,7 @@ def read(browser: str) -> str:
     except FileNotFoundError:
         raise NoLogin(T("не нашёл профиль {0}").format(NAMES[browser])) from None
     except Exception as e:  # noqa: BLE001
-        print("nota: youtube: вход:", type(e).__name__)
+        print("nota: вход:", type(e).__name__)
         raise NoLogin(T("не вышло прочитать вход из {0}").format(NAMES[browser])) from None
     now, got = time.time(), {}
     for c in jar:
@@ -114,6 +120,7 @@ class Account(QObject):
     error = Property(str, lambda self: self._error, notify=changed)
     name = Property(str, lambda self: self._name, notify=changed)
     handle = Property(str, lambda self: self._handle, notify=changed)
+    foxOnly = Property(bool, lambda self: WIN, constant=True)
     choices = Property("QVariantList", lambda self: self._list, notify=changed)
     browserName = Property(str, lambda self: NAMES.get(self._browser, ""), notify=changed)
 
@@ -158,7 +165,7 @@ class Account(QObject):
             except NoLogin as e:
                 res = str(e)
             except Exception as e:  # noqa: BLE001
-                print("nota: youtube: вход:", type(e).__name__)
+                print("nota: вход:", type(e).__name__)
                 res = T("YouTube Music не ответил — проверь сеть")
             self._done.emit(no, res)
         threading.Thread(target=go, daemon=True).start()

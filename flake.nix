@@ -10,14 +10,14 @@
     in
     {
       packages = each (pkgs: rec {
-        nota-ytm = pkgs.callPackage ./nota-ytm/nix/package.nix { };
+        nota-ytm = pkgs.callPackage ./nota/nix/package.nix { };
         default = nota-ytm;
       });
 
-      overlays.default = final: _prev: { nota-ytm = final.callPackage ./nota-ytm/nix/package.nix { }; };
+      overlays.default = final: _prev: { nota-ytm = final.callPackage ./nota/nix/package.nix { }; };
 
       # programs.nota-ytm.enable = true;
-      homeModules.default = import ./nota-ytm/nix/module.nix { inherit self; where = "home"; };
-      nixosModules.default = import ./nota-ytm/nix/module.nix { inherit self; where = "system"; };
+      homeModules.default = import ./nota/nix/module.nix { inherit self; where = "home"; };
+      nixosModules.default = import ./nota/nix/module.nix { inherit self; where = "system"; };
     };
 }

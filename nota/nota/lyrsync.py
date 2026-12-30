@@ -20,8 +20,9 @@ import time
 from pathlib import Path
 
 import numpy as np
+from .kind import NAME
 
-CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "nota" / "lyrsync"
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / NAME / "lyrsync"
 MIN_ANCHORS, MIN_SHARE = 3, 0.15
 BLOCK_CHARS, LONG_WORD = 8, 7       # надёжная опора: ≥2 слова подряд и столько букв, или одно длинное слово
 ANCHOR_W, ANCHOR_CAP = 1.0, 4.0   # опора: штраф (отход/1,2 с)², не больше 4

@@ -8,8 +8,9 @@ import time
 from pathlib import Path
 
 from .align import text_key
+from .kind import NAME
 
-DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "nota" / "manual"
+DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / NAME / "manual"
 
 
 def _file(uid: str) -> Path:

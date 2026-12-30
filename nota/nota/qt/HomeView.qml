@@ -45,6 +45,7 @@ ListView {
     model: artistPage ? browser.artistModel : browser.homeModel
     boundsBehavior: Flickable.StopAtBounds
     cacheBuffer: 1200
+    Swipe { parent: home; z: -1; anchors.fill: parent; onGoRight: browser.back() }
     ScrollBar.vertical: ScrollBar { width: 8; policy: ScrollBar.AsNeeded }
     Keys.onPressed: function (e) {
         if (e.key === Qt.Key_Down) flick(0, -1400)
@@ -70,9 +71,9 @@ ListView {
                         opacity: on && browser.moodBusy ? 0.6 : 1; onClicked: browser.setHomeMood(modelData) } } }
             readonly property real end: Math.max(-home.pad, moodRow.width - width + home.pad)
             onEndChanged: if (contentX > end) contentX = end
-            WheelHandler { enabled: moods.end > -home.pad; acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                onWheel: function (w) { var d = w.angleDelta.y !== 0 ? w.angleDelta.y : w.angleDelta.x
-                    moods.contentX = Math.max(-home.pad, Math.min(moods.end, moods.contentX - d)) } }
+            flickDeceleration: 700
+            SideWheel { parent: moods; anchors.fill: parent; z: 1; plain: true; enabled: moods.end > -home.pad
+                onMoved: function (d) { moods.cancelFlick(); moods.contentX = Math.max(-home.pad, Math.min(moods.end, moods.contentX - d)) } }
         }
     }
     footer: Item {
@@ -119,14 +120,7 @@ ListView {
         // Размер букв НЕ привязывать к ширине: очередь едет — размер новый на каждом кадре, и система каждый раз заново ищет, в каком из
         // шрифтов есть ♪. Когда шрифтов тысячи, это 10–15 мс на кадр (28.12). Буквы постоянные, а величину меняет scale.
         Text { textFormat: Text.PlainText; anchors.centerIn: parent; visible: im.status !== Image.Ready; text: "♪"; color: "#50ffffff"; font.pixelSize: 64; scale: parent.width * 0.32 / 64 }
-        Image {
-            id: im
-            anchors.fill: parent
-            asynchronous: true; smooth: true; mipmap: true
-            fillMode: Image.PreserveAspectCrop
-            opacity: status === Image.Ready ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: 200 } }
-        }
+        Art { id: im; anchors.fill: parent; radius: pic.radius }
         Rectangle {   // рамка и значок «играет»
             anchors.fill: parent
             radius: pic.radius
@@ -245,15 +239,35 @@ ListView {
             height: shelf.songs ? cellHeight * lines : (card + grow + 68) * lines
             clip: !shelf.full
             boundsBehavior: Flickable.StopAtBounds
-            interactive: false            // колёсико листает страницу, полку — стрелки
+            interactive: false            // колёсико листает страницу, полку — стрелки, тачпад вбок и мышка (потянуть)
             model: shelf.full && !shelf.all ? shelf.items.slice(0, shelf.cap) : shelf.items
             cacheBuffer: 600
             function go(d) {
                 var to = Math.round((pos + d * width) / step), last = Math.ceil(maxPos / step - 0.01)
-                slide.stop(); at = pos / step
+                slide.stop(); fly.stop(); at = pos / step
                 slide.to = Math.max(0, Math.min(last, to)); slide.start()
             }
             NumberAnimation { id: slide; target: row; property: "at"; duration: 420; easing.type: Easing.OutCubic }
+            function shift(d) {         // на столько точек вбок; у края стоит
+                slide.stop(); fly.stop()
+                at = Math.max(0, Math.min(maxPos, pos - d)) / step
+            }
+            // отпустили мышку на ходу — полка летит дальше и плавно встаёт
+            NumberAnimation { id: fly; target: row; property: "at"; duration: 900; easing.type: Easing.OutCubic }
+            function toss(v) {
+                if (Math.abs(v) < 80) return
+                fly.to = Math.max(0, Math.min(maxPos, pos - Math.max(-6000, Math.min(6000, v)) * 0.3)) / step
+                fly.start()
+            }
+            SideWheel { parent: row; anchors.fill: parent; z: 1; enabled: row.line && row.maxPos > 1; onMoved: function (d) { row.shift(d) } }
+            DragHandler {
+                enabled: row.line && row.maxPos > 1
+                target: null; yAxis.enabled: false
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.TouchScreen
+                property real was: 0
+                onActiveChanged: if (active) { was = 0; slide.stop(); fly.stop() } else row.toss(centroid.velocity.x)
+                onActiveTranslationChanged: if (active) { row.shift(activeTranslation.x - was); was = activeTranslation.x }
+            }
             delegate: Item {
                 id: cell
                 required property int index
@@ -266,6 +280,7 @@ ListView {
                 Rectangle { visible: shelf.songs; anchors.fill: parent; anchors.rightMargin: 12; anchors.margins: 2; radius: 8 * player.round; color: cm.containsMouse ? "#14ffffff" : "transparent" }
                 MouseArea { id: cm; anchors.fill: parent; anchors.rightMargin: shelf.songs ? 0 : 20; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onContainsMouseChanged: if (shelf.songs) browser.hoverHome(shelf.index, containsMouse ? cell.index : -1)
                     onClicked: function (m) {
                         if (m.button === Qt.RightButton) home.menu.openAt(cm, m, "home:" + shelf.index, cell.index)
                         else browser.openHome(shelf.index, cell.index)

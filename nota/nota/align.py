@@ -21,8 +21,9 @@ import unicodedata
 from pathlib import Path
 
 import numpy as np
+from .kind import NAME
 
-CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "nota" / "align"
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / NAME / "align"
 VERSION = 1
 FRAME = 0.02
 MIN_Q = 0.20          # ниже — чаще гроул/скрим, времени не верим (подобрано на 30 песнях, 2026-12-25)
