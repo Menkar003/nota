@@ -30,6 +30,7 @@ https://github.com/user-attachments/assets/e9432e82-22ef-4327-9a2a-078f0ca39c56
 | 🎬 **Videos** | switch between the song and its video with one button; quality follows your connection, nothing is saved to your computer |
 | 📻 **Endless similar songs** | the album ends, the music doesn't; you can pick a mood |
 | 📚 **Your YouTube Music** | home, playlists, likes, library and history once you sign in |
+| 📁 **Your own files** | music from your computer plays next to YouTube Music, or instead of it |
 | 🔎 **Search** | tracks, videos and playlists, with past searches at hand |
 | 🌍 **Three languages** | English, Ukrainian, Russian |
 | 🔄 **Updates itself** | one click, and the same song goes on from the same second |
@@ -46,7 +47,7 @@ https://github.com/user-attachments/assets/e9432e82-22ef-4327-9a2a-078f0ca39c56
 <td valign="top"><img src="img/en/poisk.webp" alt="Search"><br><p align="center"><b>Search</b> with an artist card</p></td>
 </tr>
 <tr>
-<td valign="top"><img src="img/en/volna.webp" alt="Wave"><br><p align="center"><b>Zen, Wave</b>: five shapes, the cover can spin as a disc</p></td>
+<td valign="top"><img src="img/en/volna.webp" alt="Wave"><br><p align="center"><b>Zen, Wave</b>: three shapes, the cover can spin as a disc</p></td>
 <td valign="top"><img src="img/en/vizualizator.webp" alt="Visualizer"><br><p align="center"><b>Zen, visualizer</b></p></td>
 </tr>
 </table>
@@ -78,14 +79,7 @@ curl -fsSL https://raw.githubusercontent.com/Menkar003/nota/main/install.sh | ba
 
 For **Fedora, Ubuntu 22.04+, Debian 12+, Arch, openSUSE Tumbleweed** and similar. Run it without sudo: it asks for the password itself if mpv or ffmpeg is missing. It downloads about 350 MB once and keeps everything in its own folder. To remove: `nota-ytm --remove`.
 
-There is one app. What it opens with is up to you, and you can change it at any time in “Appearance” → “What's in nota”:
-
-| nota | What it plays | How to install |
-|---|---|---|
-| **nota YouTube** (`nota-ytm`) | opens with YouTube Music | the command above |
-| **nota** (`nota-qt`) | opens with your own music files, YouTube Music is next to them | the same command ending in `bash -s -- files` |
-
-Both update themselves. Their settings are separate, so you can keep both.
+nota is one app: YouTube Music, your own music files, or both side by side. Choose what you need at any time in “Appearance” → “What's in nota”. It updates itself.
 
 **NixOS:** try it with `nix run github:Menkar003/nota`. To keep it, add the flake and the module:
 
