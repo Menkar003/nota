@@ -16,7 +16,9 @@
 
 </div>
 
-<p align="center"><a href="img/nota-uk.mp4"><img src="img/uk/video.webp" width="900" alt="Відео: що вміє нота"></a><br><b>Відео на 52 секунди</b>, зі звуком</p>
+https://github.com/user-attachments/assets/9b56e654-11b1-41bd-983d-8a93fb8c8c76
+
+<p align="center"><b>Відео на 52 секунди</b>, зі звуком</p>
 
 ## Що вміє
 

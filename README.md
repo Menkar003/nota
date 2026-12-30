@@ -16,7 +16,9 @@ This is AI slop, sorry 🙏<br><sub>code, pictures and video made together with 
 
 </div>
 
-<p align="center"><a href="img/nota-en.mp4"><img src="img/en/video.webp" width="900" alt="Video: what nota can do"></a><br><b>52-second video</b>, with sound</p>
+https://github.com/user-attachments/assets/e9432e82-22ef-4327-9a2a-078f0ca39c56
+
+<p align="center"><b>52-second video</b>, with sound</p>
 
 ## What it does
 
