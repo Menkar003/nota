@@ -1297,7 +1297,7 @@ class Player(QObject):
         if gen != self.gen:
             return
         if res is not None and res is self.lyrics:      # время слов не нашлось: текст прежний, можно разбирать голос
-            if not self._tap and res.lines and not res.instrumental and (not res.tag or res.rough) and (not res.synced or res.source == "auto" or self._page == "zen"):
+            if not self._tap and res.lines and not res.instrumental and res.unheard() and (not res.synced or res.source == "auto" or self._page == "zen"):
                 self._auto_sync(gen)
             return
         if self._tap:
@@ -1313,7 +1313,7 @@ class Player(QObject):
             self._lines = [t or "♪" for _, t in res.lines]
             if res.source == "heard":
                 self.showToast(T("слова на слух — могут быть ошибки"))
-            if (not res.tag or res.rough) and not res.asking and (not res.synced or res.source == "auto" or self._page == "zen"):
+            if res.unheard() and not res.asking and (not res.synced or res.source == "auto" or self._page == "zen"):
                 self._auto_sync(gen)
         self._line = -1
         self.lyricsChanged.emit()
@@ -1328,7 +1328,7 @@ class Player(QObject):
         if key in self._syncTried or yt and tr.duration > 1200:       # часовые записи с YouTube не слушаем: долго и много памяти
             return
         self._syncTried.add(key)
-        had, tagged = self.lyrics.synced, bool(self.lyrics.tag)
+        had, tagged = self.lyrics.synced, bool(self.lyrics.tag) and not self.lyrics.half
         song = ["yt", json.dumps(tr.dump(), ensure_ascii=False)] if yt else [tr.uid]
         steps = [TOCHNEE, *song] if self.lyrics.rough else None, None if tagged else [LYRSYNC, *song] if yt else [LYRSYNC, "files", *song]
         self._stop_sync()
@@ -1370,11 +1370,11 @@ class Player(QObject):
                 return
             for cmd in filter(None, steps):      # точнее не вышло — обычный разбор, как без него
                 res = step(cmd)
-                if gen != self.gen or key[1] != lyr.better or (res is not None and res.tag):
+                if gen != self.gen or key[1] != lyr.better or (res is not None and res.tag and not res.half):
                     break
             if gen != self.gen and res is None:  # песню сменили посреди разбора — вернутся к ней, попробуем снова
                 self._syncTried.discard(key)
-            if res is not None and res.tag:
+            if res is not None and res.tag and key in self._syncTried:      # игра открыта — нового нет, иначе звали бы по кругу
                 self._lyricsReady.emit(gen, res)
                 if res.tag == "low" and not res.synced:
                     self._toastLater.emit(gen, T("голос не разобрать — текст без подсветки (T — отметить строки самому)"))
@@ -1696,7 +1696,7 @@ class Player(QObject):
         if p != self._page:
             self._page = p
             self.pageChanged.emit()
-            if p == "zen" and self.lyrics and self.lyrics.lines and (not self.lyrics.tag or self.lyrics.rough) and not self.lyrics.asking:
+            if p == "zen" and self.lyrics and self.lyrics.lines and self.lyrics.unheard() and not self.lyrics.asking:
                 self._auto_sync(self.gen)      # буквы и проверка времени — для песни, которую смотрят
 
     @Slot()

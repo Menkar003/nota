@@ -40,6 +40,11 @@ class Lyrics:
     tag: str = ""               # чем поставлено время: manual / ok / keep / shift / low (nota/align.py), words (nota/words.py)
     asking: bool = False        # время слов ещё спрашивают у сайта
     rough: bool = False         # «Точнее» включено, а эту песню w2v-bert ещё не слушал
+    half: bool = False          # сайт дал время строк, но не букв, а обычный разбор эту песню ещё не слушал
+
+    def unheard(self) -> bool:
+        """Есть что искать в голосе."""
+        return not self.tag or self.rough or self.half
 
     def index_at(self, pos: float) -> int:
         """Номер текущей строки синхронного текста."""
@@ -398,6 +403,11 @@ def find(path: str, artist: str, title: str, album: str, duration: float, online
     if better and out and out.tag in ("", "low", "ok", "keep", "shift") and out.lines:
         from . import align
         out.rough = not align.load(path, *body(ly), better=True)
+    elif out and out.tag == "words" and not any(out.chars or ()) and ly and ly.lines:      # букв сайт не дал — их найдёт голос
+        from . import align
+        own = body(ly)
+        out.half = not align.load(path, *own)
+        out.rough = better and not align.load(path, *own, better=True)
     return out
 
 
