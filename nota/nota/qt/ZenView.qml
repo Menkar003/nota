@@ -9,10 +9,11 @@ Item {
     property int barH: 150
     property real rightInset: 0    // место под очередь справа (едет вместе с ней)
     property int insetTarget: 0    // каким оно станет
-    // текст переносится по-новому один раз, пока погашен, — а не прыгает строками на ходу
+    // хватает места — строки сжимаются вместе с выезжающей очередью (lyrBox.smooth), переносы не меняются;
+    // тесно — текст переносится по-новому один раз, пока погашен
     property int lyrInset: 0
     property real lyrFade: 1
-    onInsetTargetChanged: if (visible) reflow.restart(); else lyrInset = insetTarget
+    onInsetTargetChanged: if (visible && !lyrBox.smooth) reflow.restart(); else lyrInset = insetTarget
     SequentialAnimation {
         id: reflow
         NumberAnimation { target: zen; property: "lyrFade"; to: 0; duration: 130 }
@@ -39,6 +40,13 @@ Item {
     }
     // яркая версия цвета обложки — для спетых слов (как оранжевый в макете)
     readonly property color hot: Qt.hsla(accent.hslHue, Math.max(accent.hslSaturation, 0.65), 0.64, 1)
+    // кнопки zen: оттенок песни; у серой обложки цвета нет — и кнопки серые
+    function tone(sat, light) { return Qt.hsla(Math.max(0, accent.hslHue), accent.hslSaturation < 0.08 ? accent.hslSaturation : Math.min(sat, accent.hslSaturation + 0.25), light, 1) }
+    readonly property color btn: tone(0.42, 0.13)
+    readonly property color btnHi: tone(0.42, 0.22)
+    readonly property color btnOn: tone(0.65, 0.36)
+    readonly property color btnOnHi: tone(0.65, 0.42)
+    readonly property color btnText: tone(0.60, 0.82)
 
     function esc(s) {
         return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -176,6 +184,11 @@ Item {
             property real u_treb: player.vizTreb
             property real u_loud: (player.vizBass + player.vizMid + player.vizTreb) / 3
             property real u_beat: zen.vizBeat
+            property var avg: player.vizAvg
+            property real u_abass: avg[0]
+            property real u_amid: avg[1]
+            property real u_atreb: avg[2]
+            property real u_aloud: (avg[0] + avg[1] + avg[2]) / 3
             property size u_res: Qt.size(width, height)
             property var u_src: vizBaseTex
         }
@@ -275,15 +288,19 @@ Item {
         opacity: zen.vizFull || zen.clipOn ? 0 : 1
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 400 } }
-        property real side: zen.solo
+        property real base: zen.solo
             ? Math.min(zen.height - zen.barH - zen.topInset - 120, zen.width * 0.5)
             : Math.min(zen.height - zen.barH - zen.topInset - 80, zen.width * 0.42)
+        // тесно и открыта очередь — обложка тоже чуть меньше, чтобы словам осталось хотя бы две трети их места
+        readonly property real room: Math.max(1, zen.width - 48 - base - 64 - 56)        // ширина слов без очереди
+        readonly property real cut: Math.min(base * 0.35, Math.max(0, 340 - room * 0.35))
+        readonly property real side: base - cut * zen.rightInset / 360 * (1 - mid)
         width: side
         height: side
         // коробка: лицо/оборот и два торца; каждая грань — плоскость, вынесенная от середины на off и повёрнутая на a
         property real thick: zen.waveOn && player.spin ? side * 0.05 : 0
         Behavior on thick { NumberAnimation { duration: 500; easing.type: Easing.InOutCubic } }
-        property real corner: (thick > 0 ? 3 : 14) * player.round
+        property real corner: (thick > 0 ? 3 : 14) * player.roundCover
         readonly property real eye: side * 3           // откуда смотрим — перспектива одинаковая в любом окне
         function side3d(a, off, w) {
             var r = a * Math.PI / 180, c = Math.cos(r), s = Math.sin(r) / eye, hx = w / 2, hy = height / 2
@@ -300,7 +317,7 @@ Item {
         y: (zen.height - zen.barH - side) / 2 + (zen.solo ? 10 : 0) + zen.topInset / 2
         Behavior on home { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
         Behavior on mid { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
-        Behavior on side { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
+        Behavior on base { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
 
         Rectangle {
             anchors.fill: parent
@@ -530,7 +547,7 @@ Item {
         y: full ? 0 : zen.topInset + 20 + (zen.height - zen.barH - zen.topInset - 20 - height) / 2
         opacity: zen.clipOn ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 400 } }
-        onLoaded: { item.corner = Qt.binding(function () { return 14 * player.round }); item.full = Qt.binding(function () { return clipLoader.full }) }
+        onLoaded: { item.corner = Qt.binding(function () { return 14 * player.roundCover }); item.full = Qt.binding(function () { return clipLoader.full }) }
         onStatusChanged: if (status === Loader.Error) player.clip.broken(qsTr("нет QtMultimedia"))
         Connections { target: clipLoader.item; ignoreUnknownSignals: true; function onFailed(why) { player.clip.broken(why) } }
     }
@@ -541,7 +558,10 @@ Item {
         anchors.left: coverBox.right
         anchors.leftMargin: 64
         anchors.right: parent.right
-        anchors.rightMargin: zen.lyrInset ? zen.lyrInset + 36 : 56
+        readonly property real full: coverBox.room                       // ширина без очереди
+        readonly property bool smooth: full - 340 + coverBox.cut >= full * 0.5
+        readonly property real wide: smooth ? full : width               // на неё строки разложены; сама колонка может быть уже
+        anchors.rightMargin: smooth ? 56 + zen.rightInset * 340 / 360 : zen.lyrInset ? zen.lyrInset + 36 : 56
         anchors.top: parent.top
         anchors.topMargin: zen.topInset
         anchors.bottom: parent.bottom
@@ -592,7 +612,8 @@ Item {
                 readonly property bool waiting: player.synced && player.line < 0 && index === 0
                 readonly property int dist: Math.abs(index - Math.max(player.line, 0))
                 width: ListView.view.width
-                height: txt.implicitHeight
+                readonly property real fit: Math.min(1, lyrBox.width / Math.max(1, txt.contentWidth))      // насколько сжать, чтобы влезла
+                height: txt.implicitHeight * fit
                 // гаснет к верхнему и нижнему краю (16 % высоты); без времени строк — просто текст сверху вниз
                 readonly property real edge: {
                     if (!player.synced) return 1
@@ -604,7 +625,7 @@ Item {
                     id: rowMouse
                     objectName: "lyrRow" + row.index
                     // только сами слова: пустое место рядом и почти погасшие строки у краёв не перематывают
-                    x: txt.x + (player.look.align === "center" ? Math.max(-8, (txt.width - width) / 2) : -8); width: Math.min(txt.contentWidth + 24, txt.width + 8); height: parent.height
+                    x: lv.pad + (player.look.align === "center" ? Math.max(-8, (lyrBox.width - width) / 2) : -8); width: Math.min(txt.contentWidth * row.fit + 24, lyrBox.width + 8); height: parent.height
                     enabled: player.synced && !player.tap && row.edge > 0.45
                     hoverEnabled: true
                     cursorShape: player.synced ? Qt.PointingHandCursor : Qt.ArrowCursor
@@ -615,6 +636,7 @@ Item {
                 Loader {
                     active: row.cur && player.look.glow !== "off"
                     x: txt.x; width: txt.width; height: txt.height
+                    scale: row.fit; transformOrigin: txt.transformOrigin
                     opacity: txt.opacity
                     sourceComponent: Text {
                         id: glow
@@ -637,7 +659,9 @@ Item {
 
                 Text {
                     id: txt
-                    x: lv.pad; width: parent.width - 2 * lv.pad
+                    readonly property bool mid: player.look.align === "center"
+                    x: lv.pad + (mid ? (lyrBox.width - width) / 2 : 0); width: lyrBox.wide
+                    scale: row.fit; transformOrigin: mid ? Item.Top : Item.TopLeft
                     wrapMode: Text.Wrap
                     horizontalAlignment: player.look.align === "center" ? Text.AlignHCenter : Text.AlignLeft
                     font.family: zen.lyrFont
@@ -674,9 +698,12 @@ Item {
         property bool on: false
         property bool solid: false        // поверх картинки — с тёмной подложкой
         signal clicked
-        width: chipText.implicitWidth + 24; height: 30; radius: 15 * player.round
-        color: solid ? Qt.tint("#d0101018", on ? Qt.alpha(zen.hot, 0.40) : chipMouse.containsMouse ? "#30ffffff" : "#12ffffff") : on ? Qt.alpha(zen.hot, 0.30) : chipMouse.containsMouse ? "#30ffffff" : "#18ffffff"
-        Text { textFormat: Text.PlainText; id: chipText; anchors.centerIn: parent; text: chip.label; color: chip.on ? "#ffffff" : "#c4c0d0"; font.family: zen.fontName; font.pixelSize: 13 }
+        width: chipText.implicitWidth + 24; height: 30; radius: 15 * player.roundBtn
+        // всё от цвета песни: выбранная — сама этим цветом, остальные — тёмный его оттенок
+        color: on ? Qt.alpha(chipMouse.containsMouse ? zen.btnOnHi : zen.btnOn, solid ? 0.95 : 0.85) : solid ? Qt.alpha(chipMouse.containsMouse ? zen.btnHi : zen.btn, 0.88) : Qt.alpha(zen.btnText, chipMouse.containsMouse ? 0.24 : 0.12)
+        border.color: Qt.alpha(zen.btnText, on ? 0.45 : 0.16)
+        Behavior on color { ColorAnimation { duration: 160 } }
+        Text { textFormat: Text.PlainText; id: chipText; anchors.centerIn: parent; text: chip.label; color: chip.on || chipMouse.containsMouse ? "#ffffff" : zen.btnText; font.family: zen.fontName; font.pixelSize: 13 }
         MouseArea { id: chipMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: chip.clicked() }
     }
     HoverHandler { id: zenHover }
@@ -701,13 +728,17 @@ Item {
     function stir(p) {                   // мышь над окном; приходит и без движения — смотреть на само место
         if (Math.abs(p.x - stirAt.x) + Math.abs(p.y - stirAt.y) < 2) return
         stirAt = p
-        awake = true
-        sleepy.restart()
+        // ряд виден, только пока мышь рядом с ним; снизу запас маленький — там кнопки плеера
+        var q = viewRow.mapFromItem(null, p.x, p.y)
+        awake = q.x > -60 && q.x < viewRow.width + 48 && q.y > -60 && q.y < viewRow.height + 10
+        if (awake) sleepy.restart()
     }
+    function calm() { awake = false }    // мышь ушла из окна
+    onVizFullChanged: sleepy.restart()
     readonly property real rowRoom: viewRow.opacity > 0 ? viewRow.width + 24 : 0        // сколько места справа занимает ряд кнопок
-    property bool awake: false            // мышь недавно двигали
-    Timer { id: sleepy; interval: 2500; onTriggered: zen.awake = false }
-    Row {     // что показывать; видно, пока мышь двигается
+    property bool awake: false            // мышь рядом с рядом
+    Timer { id: sleepy; interval: 2500; onTriggered: if (zen.vizFull) zen.awake = false }        // на всё окно мешает и под стоящей мышью
+    Row {     // что показывать; видно, пока мышь рядом
         id: viewRow
         objectName: "viewRow"
         parent: zen.rowHost
@@ -718,7 +749,8 @@ Item {
         spacing: 8
         z: 3
         opacity: zen.awake && player.page === "zen" && !player.tap && player.title !== "" ? 1 : 0
-        visible: opacity > 0
+        visible: player.page === "zen"        // спрятанный ряд прозрачный, а не невидимый: по его ширине узнаём, рядом ли мышь
+        enabled: zen.awake
         Behavior on opacity { NumberAnimation { duration: 250 } }
         Repeater {
             model: [[qsTr("Фон по жанру"), "scene"], [qsTr("Спектр"), "spectrum"], [qsTr("Визуализатор"), "viz"], [qsTr("Волна"), "wave"], [qsTr("Ничего"), "off"]]
@@ -735,12 +767,12 @@ Item {
     Rectangle {     // подложка под кнопками текста: строки песни проезжают под ними и не просвечивают
         anchors.fill: wordsRow
         anchors.margins: -5
-        radius: 20 * player.round
+        radius: 20 * player.roundBtn
         z: 3
         visible: wordsRow.visible
         opacity: wordsRow.opacity
-        color: Qt.tint("#101018", Qt.alpha(zen.accent, 0.12))
-        border.color: "#20ffffff"
+        color: zen.btn
+        border.color: Qt.alpha(zen.btnText, 0.18)
         MouseArea { anchors.fill: parent }       // щель между кнопками — не клик по строке
     }
     Row {     // как подсвечивать текст; видно, когда мышь справа сверху
@@ -800,7 +832,7 @@ Item {
         anchors.horizontalCenter: lyrBox.horizontalCenter
         anchors.top: parent.top
         anchors.topMargin: 18 + zen.topInset
-        width: tapText.implicitWidth + 36; height: 40; radius: 20 * player.round
+        width: tapText.implicitWidth + 36; height: 40; radius: 20 * player.roundBtn
         color: "#d0101018"
         border.color: Qt.alpha(zen.hot, 0.6)
         Text { textFormat: Text.PlainText;

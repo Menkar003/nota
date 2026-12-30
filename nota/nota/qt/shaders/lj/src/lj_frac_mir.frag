@@ -17,7 +17,7 @@ layout(binding = 1) uniform sampler2D u_src;
 vec2 tc;
 vec4 color;
 #define iResolution u_res
-#define time_f u_time
+#define time_f (u_time * 0.3)   // nota: без этого узор меняется каждый кадр — рябь
 #define samp u_src
 #define amp_peak u_loud
 #define amp_rms u_loud

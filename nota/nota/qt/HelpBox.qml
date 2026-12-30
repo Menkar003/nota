@@ -8,7 +8,7 @@ Popup {
     property string fontName
     readonly property var parts: [
         [qsTr("Везде"), [[qsTr("Пробел"), qsTr("пауза")], ["N  /  P", qsTr("следующая / прошлая")], ["+  /  −", qsTr("громкость")], ["Z", qsTr("открыть или закрыть zen")], ["E", qsTr("очередь")],
-                   ["/", qsTr("поиск")], ["C", qsTr("альбом, который играет")], ["S", qsTr("перемешать")], ["F5", qsTr("обновить страницу")], ["Esc", qsTr("назад")], ["F11", qsTr("на весь экран")], ["Q", qsTr("выйти")]].concat(browser.files ? [["O", qsTr("показать файл песни")]] : [])],
+                   ["/", qsTr("поиск")], ["C", qsTr("альбом, который играет")], ["S", qsTr("перемешать")], ["F5", qsTr("обновить страницу")], ["Esc", qsTr("назад")], ["F11", qsTr("на весь экран")], [qsTr("Колёсико"), qsTr("нажать — листать мышью")], ["Q", qsTr("выйти")]].concat(browser.files ? [["O", qsTr("показать файл песни")]] : [])],
         [qsTr("В zen"), [["I", qsTr("следующий вид")], ["V", qsTr("другой эффект или волна")], ["Shift + V", qsTr("вернуть прошлый эффект")], ["Tab", qsTr("только визуализатор")], ["R", qsTr("диск вместо обложки")],
                    ["F", qsTr("фон по жанру вкл / выкл")], ["←  /  →", qsTr("перемотка на 5 секунд")], ["Shift + ← / →", qsTr("перемотка на 30 секунд")], ["K", qsTr("подсветка: буквы или строка")],
                    ["[  /  ]", qsTr("сдвинуть слова раньше / позже")], ["T", qsTr("отметить строки самому")], ["Shift + T", qsTr("забыть свою отметку")]]],
@@ -18,7 +18,7 @@ Popup {
     padding: 26
     modal: true
     focus: true
-    background: Rectangle { radius: 12 * player.round; color: "#161620"; border.color: "#30ffffff" }
+    background: Rectangle { radius: 12 * player.roundWin; color: "#161620"; border.color: "#30ffffff" }
     contentItem: Column {
         spacing: 16
         Text { textFormat: Text.PlainText; text: qsTr("Клавиши"); color: "#ffffff"; font.family: box.fontName; font.pixelSize: 20; font.bold: true }

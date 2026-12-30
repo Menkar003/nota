@@ -9,7 +9,7 @@ Rectangle {
     property string fontName
     property bool small: false
     signal clicked
-    width: t.implicitWidth + (small ? 22 : 28); height: small ? 28 : 34; radius: height / 2 * player.round
+    width: t.implicitWidth + (small ? 22 : 28); height: small ? 28 : 34; radius: height / 2 * player.roundBtn
     color: on ? accent : ma.containsMouse ? "#30ffffff" : "#16ffffff"
     Behavior on color { ColorAnimation { duration: 150 } }
     Text { id: t; anchors.centerIn: parent; text: mc.label; textFormat: Text.PlainText; color: mc.on ? (mc.accent.hslLightness < 0.42 ? "#ffffff" : "#0c0c12") : "#e0e0ee"

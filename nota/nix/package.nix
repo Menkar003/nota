@@ -61,7 +61,7 @@ stdenvNoCC.mkDerivation {
   desktopItems = [
     (makeDesktopItem {
       name = "nota-ytm";
-      desktopName = "nota YouTube";
+      desktopName = "nota";
       comment = "YouTube Music player";
       exec = "nota-ytm";
       icon = "nota-ytm";

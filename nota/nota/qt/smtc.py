@@ -31,6 +31,8 @@ class Smtc(QObject):
         threading.Thread(target=self._run, daemon=True).start()
         self._track(None)
 
+    _art = None          # (песня, её обложка)
+
     # ---------- главный поток ----------
     def _press(self, b):
         p = self.p
@@ -47,6 +49,10 @@ class Smtc(QObject):
         if i is None:
             return
         t = self.p.tracks[i]
+        if cover:
+            self._art = (t.uid, cover)
+        elif self._art and self._art[0] == t.uid:        # о той же песне сказано заново (узнали альбом) — обложка остаётся
+            cover = self._art[1]
         self.q.put(("track", t.title, t.artist or t.album_artist, t.album, cover))
         self._state()
 

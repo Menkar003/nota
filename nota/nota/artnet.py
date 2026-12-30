@@ -18,7 +18,7 @@ from .kind import NAME
 
 ART = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / NAME / "art"
 MISSES = ART / "misses.json"
-UA = "nota/0.5 (local terminal music player)"
+UA = "nota (music player)"
 RETRY = 7 * 24 * 3600
 
 

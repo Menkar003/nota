@@ -83,7 +83,7 @@ Item {
             font.pixelSize: 15
             leftPadding: 12
             background: Rectangle {
-                radius: 10 * player.round
+                radius: 10 * player.roundCard
                 color: Qt.alpha(Qt.tint("#121216", Qt.alpha(search.tone, search.activeFocus ? 0.38 : 0.24)), 0.8)
                 border.color: search.activeFocus ? Qt.lighter(search.tone, 1.2) : Qt.alpha(search.tone, 0.45)
                 border.width: 1
@@ -99,8 +99,13 @@ Item {
             onActiveFocusChanged: if (activeFocus) asked.wake(); else { asked.want = false; if (text.trim() !== "") browser.keepSearch(text) }
         }
 
+        NumberAnimation { id: turnIn; targets: [nav, lists, artists]; property: "opacity"; from: 0; to: 1; duration: 320; easing.type: Easing.OutCubic }   // «Что в ноте» сменили: вкладки проявляются
+        Connections { target: browser; function onFilesChanged() { if (browser.query === "") search.text = "" } function onTabsTurned() { turnIn.restart() } }
         Column {     // главная и библиотека
             id: nav
+            objectName: "nav"
+            height: implicitHeight
+            Behavior on height { enabled: turnIn.running; NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
             anchors.top: search.bottom
             anchors.topMargin: 12
             width: parent.width
@@ -145,7 +150,7 @@ Item {
                 Rectangle {
                     objectName: "newListBtn"
                     anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
-                    width: 26; height: 26; radius: 13 * player.round; color: nlm.containsMouse ? Qt.alpha(lib.accent, 0.45) : "#16ffffff"
+                    width: 26; height: 26; radius: 13 * player.roundBtn; color: nlm.containsMouse ? Qt.alpha(lib.accent, 0.45) : "#16ffffff"
                     Rectangle { anchors.centerIn: parent; width: 11; height: 2; radius: 1; color: "#e8e8f2" }
                     Rectangle { anchors.centerIn: parent; width: 2; height: 11; radius: 1; color: "#e8e8f2" }
                     MouseArea { id: nlm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.newList() }
@@ -182,7 +187,7 @@ Item {
             readonly property string st: browser.updObj.state
             visible: st !== ""
             anchors.bottom: accRow.top; anchors.bottomMargin: 8
-            x: 12; width: parent.width - 24; height: 52; radius: 10 * player.round
+            x: 12; width: parent.width - 24; height: 52; radius: 10 * player.roundCard
             color: st === "ready" ? (um.containsMouse ? Qt.lighter(lib.accent, 1.15) : lib.accent) : um.containsMouse ? "#ff3a3a4c" : "#ff2a2a38"
             readonly property color ink: st === "ready" && lib.accent.hslLightness > 0.45 ? "#0c0c12" : "#ffffff"
             Column {
@@ -197,13 +202,13 @@ Item {
             objectName: "accRow"
             readonly property var acc: browser.accountObj
             anchors.bottom: reportBtn.top
-            x: 12; width: parent.width - 24; height: 42; radius: 10 * player.round
+            x: 12; width: parent.width - 24; height: 42; radius: 10 * player.roundCard
             color: am2.containsMouse ? Qt.alpha(lib.accent, 0.30) : Qt.alpha(lib.accent, 0.16)
             Rectangle {
                 id: ava
                 visible: accRow.acc.state === "in"
                 x: 8; anchors.verticalCenter: parent.verticalCenter
-                width: 28; height: 28; radius: 14 * player.round; color: lib.accent
+                width: 28; height: 28; radius: 14 * player.roundBtn; color: lib.accent
                 Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: accRow.acc.name.charAt(0).toUpperCase(); color: "#0c0c12"; font.family: lib.fontName; font.pixelSize: 14; font.bold: true }
             }
             Text { textFormat: Text.PlainText;
@@ -229,13 +234,13 @@ Item {
             MouseArea { id: rm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: reportBox.open() }
         }
 
-        Text { textFormat: Text.PlainText;       // внешний вид
+        Text { textFormat: Text.PlainText;       // настройки
             id: lookT
             anchors.right: parent.right; anchors.rightMargin: 18
             anchors.bottom: parent.bottom
             height: 38
             verticalAlignment: Text.AlignVCenter
-            text: qsTr("Внешний вид")
+            text: qsTr("Настройки")
             color: vm.containsMouse ? "#ffffff" : "#8a8aa0"
             font.family: lib.fontName; font.pixelSize: 13
             MouseArea { id: vm; anchors.fill: parent; anchors.leftMargin: -12; anchors.rightMargin: -12; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: lookBox.shown ? lookBox.close() : lookBox.open() }
@@ -315,13 +320,17 @@ Item {
         // тесно (узкое окно или рядом очередь) — кнопки короче: иначе они съедали название и накрывали «назад»
         readonly property bool tight: lib.calmW - side.width < (browser.pageId === "history" ? 800 : 700)
         function calmWidth(small) { return Math.floor(calmCol / (small + (1 - small) * calmBig)) }
-        height: album ? mix(112, 236) : 96
+        // все диски исполнителя: внизу шапки ряд кнопок; остальное в шапке — выше на половину его места
+        readonly property bool discs: browser.view === "artist" && browser.pageId.startsWith("discs:")
+        readonly property real extra: discs ? discsBar.height + 10 : 0
+        height: (album ? mix(112, 236) : 96) + extra
 
         Text { textFormat: Text.PlainText;
             id: backBtn
             visible: browser.canBack
             x: 24
             anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: -head.extra / 2
             text: "‹"
             color: bm.containsMouse ? "#ffffff" : "#a0a0b8"
             font.pixelSize: 40
@@ -333,6 +342,7 @@ Item {
             visible: head.album && status === Image.Ready
             x: backBtn.visible ? 64 : 28
             anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: -head.extra / 2
             width: head.mix(84, 200); height: width
             fillMode: Image.PreserveAspectFit
             mipmap: true
@@ -349,6 +359,7 @@ Item {
             anchors.right: headBtns.left
             anchors.rightMargin: 16
             anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: -head.extra / 2
             spacing: 2
             Text { textFormat: Text.PlainText;
                 transformOrigin: Item.TopLeft
@@ -389,6 +400,7 @@ Item {
             anchors.right: parent.right
             anchors.rightMargin: 32
             anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: -head.extra / 2
             spacing: 10
             visible: browser.loaded
             MoodChip {       // записывать ли в историю аккаунта то, что играет здесь
@@ -401,7 +413,7 @@ Item {
             Rectangle {      // обновить главную или список песен (F5)
                 objectName: "refreshBtn"
                 visible: browser.canRefresh
-                width: 38; height: 38; radius: 19 * player.round
+                width: 38; height: 38; radius: 19 * player.roundBtn
                 color: fm.containsMouse ? "#30ffffff" : "#18ffffff"
                 Item {       // круговая стрелка; крутится, пока обновляется
                     id: spinIcon
@@ -428,7 +440,7 @@ Item {
                 MouseArea { id: fm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.refresh() }
             }
             Repeater {
-                model: browser.view === "home" || browser.pageId === "library" || browser.pageId.startsWith("found:") ? [] : [[qsTr("▶  Играть"), "play"], [qsTr("Перемешать"), "shuffle"]].concat(browser.tabsWho !== "" ? [[qsTr("Табы  ↗"), "tabs"]] : [])
+                model: browser.view === "home" || head.discs || browser.pageId === "library" || browser.pageId.startsWith("found:") ? [] : [[qsTr("▶  Играть"), "play"], [qsTr("Перемешать"), "shuffle"]].concat(browser.tabsWho !== "" ? [[qsTr("Табы  ↗"), "tabs"]] : [])
                 Rectangle {
                     required property var modelData
                     objectName: "head-" + modelData[1]
@@ -436,7 +448,7 @@ Item {
                     width: icon ? 44 : bt.implicitWidth + (head.tight ? 28 : 32)
                     height: 38
                     QIcon { visible: parent.icon; anchors.centerIn: parent; kind: "shuffle"; color: "#e0e0ee" }
-                    radius: 19 * player.round
+                    radius: 19 * player.roundBtn
                     color: modelData[1] === "play" ? (hb.containsMouse ? Qt.lighter(lib.accent, 1.15) : lib.accent)
                                                    : (hb.containsMouse ? "#2c2c40" : "#20202e")
                     Text { textFormat: Text.PlainText;
@@ -453,6 +465,29 @@ Item {
                         onEntered: if (modelData[1] === "shuffle") browser.shuffleSoon()
                         onClicked: modelData[1] === "play" ? browser.playAll() : modelData[1] === "tabs" ? browser.openTabs(browser.tabsWho) : browser.shuffle() }
                 }
+            }
+        }
+        Flow {          // что показать и в каком порядке
+            id: discsBar
+            objectName: "discsBar"
+            visible: head.discs
+            x: 24
+            width: Math.max(200, lib.calmW - side.width - 48)
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 8
+            spacing: 8
+            Repeater {
+                model: head.discs && browser.discsBoth ? [[qsTr("Все"), "all"], [qsTr("Альбомы"), "album"], [qsTr("Синглы"), "single"]] : []
+                MoodChip { required property var modelData; objectName: "kind-" + modelData[1]
+                    label: modelData[0]; on: browser.discsKind === modelData[1]; accent: lib.accent; fontName: lib.fontName
+                    onClicked: browser.setDiscsKind(modelData[1]) }
+            }
+            Item { width: 16; height: 34; visible: browser.discsBoth }
+            Repeater {
+                model: [[qsTr("По популярности"), "pop"], [qsTr("По дате"), "date"], [qsTr("По названию"), "name"]]
+                MoodChip { required property var modelData; objectName: "sort-" + modelData[1]
+                    label: modelData[0]; on: browser.discsSort === modelData[1]; accent: lib.accent; fontName: lib.fontName
+                    onClicked: browser.setDiscsSort(modelData[1]) }
             }
         }
     }
@@ -616,7 +651,7 @@ Item {
                     required property int index
                     x: 12 + (2 - index) * 5; y: 8 - (2 - index) * 5
                     width: tile.s; height: tile.s
-                    radius: 8 * player.round
+                    radius: 8 * player.roundCover
                     transform: Scale { xScale: tile.zoom; yScale: tile.zoom }
                     color: Qt.hsla(tile.hue, 0.25, 0.16 + 0.04 * index, 1)
                     border.color: "#3a3a50"
@@ -626,7 +661,7 @@ Item {
                 id: art
                 x: 12; y: 8
                 width: tile.s; height: tile.s
-                radius: 8 * player.round
+                radius: 8 * player.roundCover
                 color: Qt.hsla(tile.hue, 0.45, 0.2, 1)
                 transform: Scale { xScale: tile.zoom; yScale: tile.zoom }
                 scale: ta.containsMouse ? 1.03 : 1
@@ -641,7 +676,7 @@ Item {
                 Art { id: img; objectName: "tileArt"; anchors.fill: parent; radius: art.radius; source: tile.thumb }
                 Rectangle {   // рамка: играет / выбран клавишами
                     anchors.fill: parent
-                    radius: 8 * player.round
+                    radius: 8 * player.roundCover
                     color: "transparent"
                     border.width: tile.playing || tile.focused ? 3 : 0
                     border.color: tile.focused ? "#ffffff" : lib.accent
@@ -649,14 +684,14 @@ Item {
                 Rectangle {   // значок «играет»
                     visible: tile.playing
                     anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 8
-                    width: 28; height: 28; radius: 14 * player.round
+                    width: 28; height: 28; radius: 14 * player.roundBtn
                     color: lib.accent
                     Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "♪"; color: "#0c0c12"; font.pixelSize: 15; font.bold: true }
                 }
                 Rectangle {   // подпись «стопка» / «коллекция»
                     visible: tile.kind !== "album"
                     anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
-                    width: kt.implicitWidth + 14; height: 22; radius: 11 * player.round
+                    width: kt.implicitWidth + 14; height: 22; radius: 11 * player.roundBtn
                     color: Qt.rgba(0, 0, 0, 0.65)
                     Text { textFormat: Text.PlainText; id: kt; anchors.centerIn: parent; text: tile.kind === "editions" ? qsTr("❐ издания") : qsTr("▦ коллекция")
                         color: "#e8e8f0"; font.pixelSize: 11 }
@@ -664,7 +699,7 @@ Item {
                 Rectangle {   // ▶ при наведении — сразу играть
                     id: playBtn
                     anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 10
-                    width: 44; height: 44; radius: 22 * player.round
+                    width: 44; height: 44; radius: 22 * player.roundBtn
                     color: pb.containsMouse ? Qt.lighter(lib.accent, 1.2) : lib.accent
                     opacity: ta.containsMouse || pb.containsMouse ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: 150 } }
@@ -731,6 +766,7 @@ Item {
         accent: lib.accent
         fontName: lib.fontName
         onKeyPressed: function (e) { lib.keyPressed(e) }
+        Connections { target: browser; function onDiscsChanged() { artistView.positionViewAtBeginning() } }
     }
     HomeView {
         menu: lib.menu
@@ -766,7 +802,7 @@ Item {
         fontName: lib.fontName
         onClosed: lib.focusContent()
         onKeyPressed: function (e) { lib.keyPressed(e) }
-        Connections { target: browser; function onViewChanged() { lookBox.close() } }       // открыли что-то слева
+        Connections { target: browser; function onViewChanged() { if (!browser.itself) lookBox.close() } }       // открыли что-то слева
         Connections { target: player; function onPageChanged() { lookBox.close() } }
     }
 
@@ -780,7 +816,7 @@ Item {
         padding: 22
         modal: true
         focus: true
-        background: Rectangle { radius: 12 * player.round; color: "#161620"; border.color: "#30ffffff" }
+        background: Rectangle { radius: 12 * player.roundWin; color: "#161620"; border.color: "#30ffffff" }
         readonly property var acc: browser.accountObj
         property var found: []
         onAboutToShow: found = acc.browsers()
@@ -791,7 +827,7 @@ Item {
             property string label
             property string note: ""
             signal clicked
-            width: parent ? parent.width : 0; height: 44; radius: 10 * player.round
+            width: parent ? parent.width : 0; height: 44; radius: 10 * player.roundCard
             color: pkm.containsMouse ? Qt.alpha(lib.accent, 0.35) : "#18ffffff"
             Text { textFormat: Text.PlainText; x: 16; anchors.verticalCenter: parent.verticalCenter; width: parent.width * 0.6; elide: Text.ElideRight; text: pick.label
                 color: "#ececf4"; font.family: lib.fontName; font.pixelSize: 15; font.weight: Font.DemiBold }
@@ -833,7 +869,7 @@ Item {
         padding: 22
         modal: true
         focus: true
-        background: Rectangle { radius: 12 * player.round; color: "#161620"; border.color: "#30ffffff" }
+        background: Rectangle { radius: 12 * player.roundWin; color: "#161620"; border.color: "#30ffffff" }
         property string kind: "problem"
         readonly property bool brief: kind === "idea" || kind === "other"      // журнал не нужен
         readonly property var asks: ({ problem: qsTr("Что случилось? Можно пару слов"), idea: qsTr("Что добавить или поменять?"), complaint: qsTr("Что не нравится?"), other: qsTr("Пиши что угодно") })
@@ -851,7 +887,7 @@ Item {
                         required property var modelData
                         readonly property bool on: reportBox.kind === modelData[0]
                         objectName: "rkind-" + modelData[0]
-                        width: kt.implicitWidth + 24; height: 32; radius: 16 * player.round
+                        width: kt.implicitWidth + 24; height: 32; radius: 16 * player.roundBtn
                         color: on ? lib.accent : km.containsMouse ? "#2c2c40" : "#20202e"
                         Text { textFormat: Text.PlainText; id: kt; anchors.centerIn: parent; text: modelData[1]; color: parent.on ? "#0c0c12" : "#e0e0ee"
                             font.family: lib.fontName; font.pixelSize: 13; font.bold: parent.on }
@@ -861,7 +897,7 @@ Item {
                 }
             }
             Rectangle {
-                width: parent.width; height: 96; radius: 8 * player.round; color: "#18ffffff"
+                width: parent.width; height: 96; radius: 8 * player.roundCard; color: "#18ffffff"
                 border.color: words.activeFocus ? lib.accent : "#20ffffff"
                 TextArea { id: words; objectName: "reportWords"; anchors.fill: parent; wrapMode: TextArea.Wrap; color: "#ececf4"
                     placeholderText: reportBox.asks[reportBox.kind]; placeholderTextColor: "#8a8aa0"
@@ -877,7 +913,7 @@ Item {
                     model: [[qsTr("Отмена"), false], [qsTr("Собрать"), true]]
                     Rectangle {
                         required property var modelData
-                        width: rt.implicitWidth + 32; height: 36; radius: 18 * player.round
+                        width: rt.implicitWidth + 32; height: 36; radius: 18 * player.roundBtn
                         color: modelData[1] ? (rb.containsMouse ? Qt.lighter(lib.accent, 1.15) : lib.accent) : (rb.containsMouse ? "#2c2c40" : "#20202e")
                         Text { textFormat: Text.PlainText; id: rt; anchors.centerIn: parent; text: modelData[0]; color: modelData[1] ? "#0c0c12" : "#e0e0ee"
                             font.family: lib.fontName; font.pixelSize: 14; font.bold: true }
@@ -990,7 +1026,7 @@ Item {
             width: tracks.rowW + (tinted ? lib.slack : 0)      // тянется только там, где видна подложка
             readonly property bool tinted: playing || focused || rm.containsMouse
             height: words ? 58 : browser.rowPics ? 50 : 44
-            radius: 8 * player.round
+            radius: 8 * player.roundCard
             readonly property real calm: tracks.rowW - textX - 90      // место под надписи (см. calmW)
             readonly property bool focused: ListView.isCurrentItem && tracks.activeFocus
             color: playing ? Qt.alpha(lib.accent, 0.18) : focused ? "#1effffff" : rm.containsMouse ? "#12ffffff" : "transparent"
@@ -1007,7 +1043,7 @@ Item {
                 x: 72; width: 38; height: 38
                 anchors.verticalCenter: parent.verticalCenter
                 sourceComponent: Rectangle {
-                    radius: 6 * player.round; color: "#14ffffff"
+                    radius: 6 * player.roundCover; color: "#14ffffff"
                     Text { textFormat: Text.PlainText; anchors.centerIn: parent; visible: rpic.status !== Image.Ready; text: "♪"; color: "#50ffffff"; font.pixelSize: 14 }
                     Image {
                         id: rpic
@@ -1018,7 +1054,7 @@ Item {
                         opacity: status === Image.Ready ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: 180 } }
                         layer.enabled: status === Image.Ready
-                        layer.effect: ShaderEffect { fragmentShader: "shaders/corners.frag.qsb"; property real radius: 6 * player.round; property size res: Qt.size(38, 38) }
+                        layer.effect: ShaderEffect { fragmentShader: "shaders/corners.frag.qsb"; property real radius: 6 * player.roundCover; property size res: Qt.size(38, 38) }
                     }
                 }
             }
@@ -1115,7 +1151,7 @@ Item {
                             visible: qbm.containsMouse
                             anchors.horizontalCenter: parent.horizontalCenter
                             y: trow.index === 0 ? 34 : -30
-                            width: tip.implicitWidth + 20; height: 26; radius: 8 * player.round; color: "#e6101018"
+                            width: tip.implicitWidth + 20; height: 26; radius: 8 * player.roundWin; color: "#e6101018"
                             Text { textFormat: Text.PlainText; id: tip; anchors.centerIn: parent; text: qb.modelData[1]; color: "#ececf4"; font.family: lib.fontName; font.pixelSize: 12 }
                         }
                     }
@@ -1136,7 +1172,7 @@ Item {
     component Rounded: Item {     // картинка со скруглёнными углами (радиус = половина — круг)
         id: rd
         property url source
-        property real radius: 8 * player.round
+        property real radius: 8 * player.roundCover
         Image { id: rdImg; anchors.fill: parent; source: rd.source; asynchronous: true; mipmap: true; visible: false }
         ShaderEffect {
             anchors.fill: parent
@@ -1188,7 +1224,7 @@ Item {
         visible: open > 0.01
         opacity: Math.min(1, open * 1.6)
         clip: true
-        radius: 10 * player.round
+        radius: 10 * player.roundCard
         color: Qt.tint("#15151c", Qt.alpha(search.tone, 0.2))
         border.width: 1; border.color: Qt.alpha(Qt.lighter(search.tone, 1.2), 0.55)
         MouseArea { anchors.fill: parent; hoverEnabled: true }        // под списком ничего не нажимать
@@ -1216,7 +1252,7 @@ Item {
                 Item {
                     width: parent.width; height: parent.height
                     opacity: ask.p; x: -14 * (1 - ask.p)
-                    Rectangle { anchors.fill: parent; anchors.margins: 1; radius: 7 * player.round; color: ask.hot ? Qt.alpha(lib.accent, 0.32) : "transparent" }
+                    Rectangle { anchors.fill: parent; anchors.margins: 1; radius: 7 * player.roundCard; color: ask.hot ? Qt.alpha(lib.accent, 0.32) : "transparent" }
                     QIcon { x: 8; anchors.verticalCenter: parent.verticalCenter; kind: "clock"; scale: 0.85; color: "#8a8aa0" }
                     Text { x: 34; width: parent.width - 34 - 30; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight
                         text: ask.q; textFormat: Text.PlainText; color: ask.hot ? "#ffffff" : "#d0d0de"; font.family: lib.fontName; font.pixelSize: 14 }
@@ -1245,7 +1281,7 @@ Item {
         property bool main: false
         signal clicked
         signal near
-        width: pt.implicitWidth + 32; height: 38; radius: 19 * player.round
+        width: pt.implicitWidth + 32; height: 38; radius: 19 * player.roundBtn
         color: main ? (pm.containsMouse ? Qt.lighter(lib.accent, 1.15) : lib.accent) : (pm.containsMouse ? "#30ffffff" : "#14ffffff")
         border.width: main ? 0 : 1
         border.color: "#38ffffff"
@@ -1263,8 +1299,8 @@ Item {
         height: album ? 132 : 208
         function open() { browser.openCard(); search.text = ""; lib.focusContent() }
 
-        Rectangle { anchors.fill: parent; radius: 14 * player.round; color: "#18ffffff" }
-        Rounded { anchors.fill: parent; radius: 14 * player.round; source: card.c.blur || "" }
+        Rectangle { anchors.fill: parent; radius: 14 * player.roundCard; color: "#18ffffff" }
+        Rounded { anchors.fill: parent; radius: 14 * player.roundCard; source: card.c.blur || "" }
         MouseArea { id: cm; width: card.leftW; height: parent.height; hoverEnabled: true
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             cursorShape: Qt.PointingHandCursor
@@ -1274,7 +1310,7 @@ Item {
             x: 18
             anchors.verticalCenter: parent.verticalCenter
             width: card.album ? 100 : 116; height: width
-            radius: (card.album ? 8 : width / 2) * player.round
+            radius: (card.album ? 8 : width / 2) * player.roundCover
             source: card.c.thumb || ""
         }
         Column {
@@ -1315,9 +1351,9 @@ Item {
                     id: song
                     required property int index
                     required property var modelData
-                    width: parent.width; height: 62; radius: 10 * player.round
+                    width: parent.width; height: 62; radius: 10 * player.roundCard
                     color: sm.containsMouse ? "#1cffffff" : "transparent"
-                    Rounded { x: 8; anchors.verticalCenter: parent.verticalCenter; width: 48; height: 48; radius: 6 * player.round; source: song.modelData.thumb }
+                    Rounded { x: 8; anchors.verticalCenter: parent.verticalCenter; width: 48; height: 48; radius: 6 * player.roundCover; source: song.modelData.thumb }
                     Column {
                         x: 70; width: parent.width - 80
                         anchors.verticalCenter: parent.verticalCenter

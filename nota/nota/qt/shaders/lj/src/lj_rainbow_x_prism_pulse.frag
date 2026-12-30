@@ -12,12 +12,16 @@ layout(std140, binding = 0) uniform buf {
     float u_loud;
     float u_beat;
     vec2 u_res;
+    float u_abass;   // nota: средние за всё время — для скоростей (время × громкость дрожало)
+    float u_amid;
+    float u_atreb;
+    float u_aloud;
 };
 layout(binding = 1) uniform sampler2D u_src;
 vec2 tc;
 vec4 color;
 #define samp u_src
-#define time_f u_time
+#define time_f (u_time * 0.4)   // nota: без этого узор меняется каждый кадр — рябь
 #define iResolution u_res
 #define amp_peak u_loud
 #define amp_rms u_loud
@@ -52,8 +56,8 @@ void main(void) {
     vec2 normPos = uv * 2.0 - 1.0 * time_z;
     float dist = length(normPos);
 
-    float phaseSpeed = mix(3.0, 6.0, aRms);
-    float phase = sin(dist * (10.0 + aLow * 8.0) - time_f * phaseSpeed);
+    float phaseSpeed = mix(3.0, 6.0, u_aloud);
+    float phase = sin(dist * (10.0 + u_abass * 8.0) - time_f * phaseSpeed);
     vec2 tcAdjusted = tc + (normPos * 0.305 * phase);
 
     float dispersionScale = 0.02 + aPk * 0.04;
@@ -64,7 +68,7 @@ void main(void) {
     float b = texture(samp, tcAdjusted + dispersionOffset).b;
     vec3 texColor = vec3(r, g, b);
 
-    float angle = atan(normPos.y, normPos.x) + time_f * (1.0 + aHigh);
+    float angle = atan(normPos.y, normPos.x) + time_f * (1.0 + u_atreb);
     float hue = mod((angle + aHigh * 3.14159) / 6.28318, 1.0);
     vec3 rainbowColor = hsv2rgb(vec3(hue, 0.8 + aMid * 0.2, 1.0));
 

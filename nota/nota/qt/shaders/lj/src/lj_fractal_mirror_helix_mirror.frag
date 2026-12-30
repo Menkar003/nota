@@ -12,6 +12,10 @@ layout(std140, binding = 0) uniform buf {
     float u_loud;
     float u_beat;
     vec2 u_res;
+    float u_abass;   // nota: средние за всё время — для скоростей (время × громкость дрожало)
+    float u_amid;
+    float u_atreb;
+    float u_aloud;
 };
 layout(binding = 1) uniform sampler2D u_src;
 vec2 tc;
@@ -45,7 +49,7 @@ void main(void) {
     float ang = atan(p.y, p.x);
 
     float helixTwist = 3.0 + 2.0 * aMid;
-    float helixPhase = t * 1.5 * (1.0 + aLow * 0.5);
+    float helixPhase = t * 1.5 * (1.0 + u_abass * 0.5);
     ang += rD * helixTwist + helixPhase;
 
     float seg = 6.0;

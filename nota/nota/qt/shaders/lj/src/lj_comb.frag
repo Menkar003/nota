@@ -32,7 +32,7 @@ float pingPong(float x, float length) {
 void main(void) {
     vec2 uv = tc;
     float maxTime = pingPong(time_f, 10.0);
-    float time = pingPong(time_f, maxTime);
+    float time = maxTime;  // nota: вложенный pingPong скакал на большом времени
     float gForceIntensity = 0.1;
     float waveFrequency = 10.0;
     float waveAmplitude = 0.03;

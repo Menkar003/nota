@@ -26,7 +26,7 @@ https://github.com/user-attachments/assets/e9432e82-22ef-4327-9a2a-078f0ca39c56
 |---|---|
 | 🎤 **Karaoke lyrics** | light up letter by letter: exactly with the voice when word timing is known, approximately when it isn't; sung words glow; click a line to jump there |
 | 🎨 **Color from the cover** | buttons, background and lyrics adapt to every song |
-| 🌀 **Visualizer** | 29 scenes and 25 filters, all moving to the music |
+| 🌀 **Visualizer** | 29 scenes and 24 filters, all moving to the music |
 | 🎬 **Videos** | switch between the song and its video with one button; quality follows your connection, nothing is saved to your computer |
 | 📻 **Endless similar songs** | the album ends, the music doesn't; you can pick a mood |
 | 📚 **Your YouTube Music** | home, playlists, likes, library and history once you sign in |
@@ -54,7 +54,7 @@ https://github.com/user-attachments/assets/e9432e82-22ef-4327-9a2a-078f0ca39c56
 
 ### Make it yours
 
-<div align="center"><img src="img/en/vid.webp" width="820" alt="Appearance"></div>
+<div align="center"><img src="img/en/vid.webp" width="820" alt="Settings"></div>
 
 Eight one-click themes, or set everything yourself: colors, background, fonts, corners, tile and lyrics size, glow, icon. The preview changes right away.
 
@@ -79,7 +79,7 @@ curl -fsSL https://raw.githubusercontent.com/Menkar003/nota/main/install.sh | ba
 
 For **Fedora, Ubuntu 22.04+, Debian 12+, Arch, openSUSE Tumbleweed** and similar. Run it without sudo: it asks for the password itself if mpv or ffmpeg is missing. It downloads about 350 MB once and keeps everything in its own folder. To remove: `nota-ytm --remove`.
 
-nota is one app: YouTube Music, your own music files, or both side by side. Choose what you need at any time in “Appearance” → “What's in nota”. It updates itself.
+nota is one app: YouTube Music, your own music files, or both side by side. Choose what you need at any time in “Settings” → “What's in nota”. It updates itself.
 
 **NixOS:** try it with `nix run github:Menkar003/nota`. To keep it, add the flake and the module:
 

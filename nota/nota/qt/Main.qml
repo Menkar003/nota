@@ -61,7 +61,7 @@ Window {
     layer.effect: ShaderEffect {
         fragmentShader: "shaders/corners.frag.qsb"
         property var source
-        property real radius: 15 * player.round
+        property real radius: 15 * player.roundWin
         property size res: Qt.size(width, height)
     }
 
@@ -182,7 +182,7 @@ Window {
         Behavior on opacity { NumberAnimation { duration: 280 } }
     }
 
-    HoverHandler { enabled: win.zenPage; onPointChanged: zenView.stir(point.position) }
+    HoverHandler { enabled: win.zenPage; onPointChanged: if (hovered) zenView.stir(point.position); onHoveredChanged: if (!hovered) zenView.calm() }
 
     // ---------- очередь справа ----------
     QueuePanel {
@@ -250,13 +250,22 @@ Window {
                 GradientStop { position: 1.0; color: Qt.alpha(vizShade.shade, 0.6) }
             }
         }
-        Rectangle {
-            anchors.fill: parent
+        Rectangle {   // затемнение начинается выше панели и нарастает без излома: ровная полоса там, где оно началось, была видна
+            id: zenShade
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+            height: parent.height + 130
             visible: opacity > 0
             opacity: win.big
+            readonly property real dark: player.view === "viz" ? 0.65 : 0.35
             gradient: Gradient {
                 GradientStop { position: 0; color: "transparent" }
-                GradientStop { position: 0.5; color: Qt.rgba(0, 0, 0, player.view === "viz" ? 0.65 : 0.35) }
+                GradientStop { position: 0.12; color: Qt.rgba(0, 0, 0, zenShade.dark * 0.04) }
+                GradientStop { position: 0.25; color: Qt.rgba(0, 0, 0, zenShade.dark * 0.16) }
+                GradientStop { position: 0.38; color: Qt.rgba(0, 0, 0, zenShade.dark * 0.37) }
+                GradientStop { position: 0.5; color: Qt.rgba(0, 0, 0, zenShade.dark * 0.60) }
+                GradientStop { position: 0.62; color: Qt.rgba(0, 0, 0, zenShade.dark * 0.81) }
+                GradientStop { position: 0.74; color: Qt.rgba(0, 0, 0, zenShade.dark * 0.94) }
+                GradientStop { position: 0.88; color: Qt.rgba(0, 0, 0, zenShade.dark) }
             }
         }
 
@@ -269,7 +278,7 @@ Window {
             x: 20 - 24 * win.big
             y: 14 + 6 * win.big
             width: 56; height: 56
-            radius: 6 * player.round
+            radius: 6 * player.roundCover
             color: Qt.darker(win.accent, 2.2)
             Image { id: miniImg; anchors.fill: parent; source: player.coverUrl; fillMode: Image.PreserveAspectCrop; sourceSize.width: 224; mipmap: true; visible: false; asynchronous: true; retainWhileLoading: true }
             ShaderEffect {      // mipmap — иначе тонкие линии на обложке рвутся в крошки; шейдер — скруглить углы
@@ -395,11 +404,11 @@ Window {
             anchors.rightMargin: 48
             y: win.mix(20, 58)
             spacing: 6
-            Item {     // табы этой песни на Songsterr — если включены во «Внешнем виде»
+            Item {     // табы этой песни на Songsterr — если включены в «Настройках»
                 objectName: "tabsBtn"
                 width: 34; height: 34; anchors.verticalCenter: parent.verticalCenter
                 visible: player.title !== "" && browser.tabsOn
-                QIcon { anchors.centerIn: parent; kind: "pick"
+                QIcon { anchors.centerIn: parent; kind: "guitar"
                     color: tbm.containsMouse ? "#ffffff" : "#c0c0d0"
                     scale: tbm.pressed ? 0.85 : tbm.containsMouse ? 1.12 : 1
                     Behavior on scale { NumberAnimation { duration: 120 } }
@@ -558,17 +567,18 @@ Window {
                 anchors.verticalCenter: parent.verticalCenter
                 height: pma.containsMouse ? 6 : 4
                 radius: 3 * player.round
-                color: hasWave ? "transparent" : "#2e2e3e"
+                color: Qt.alpha("#2e2e3e", 1 - wavy)
                 readonly property bool hasWave: player.wave.length > 0 && player.look.strip === "wave"
+                property real wavy: hasWave ? 1 : 0        // 0 — линия, 1 — волна; одно плавно превращается в другое
+                Behavior on wavy { NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
                 Item {     // волна песни: тусклая целиком, сверху яркая — до текущего места
                     id: waveBox
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width
                     height: 26
-                    visible: track.hasWave
-                    property real grow: track.hasWave ? 1 : 0.1
-                    Behavior on grow { enabled: track.hasWave; NumberAnimation { duration: 420; easing.type: Easing.OutCubic } }
-                    transform: Scale { origin.y: waveBox.height / 2; yScale: waveBox.grow }
+                    visible: track.wavy > 0
+                    opacity: Math.min(1, track.wavy * 2.5)
+                    transform: Scale { origin.y: waveBox.height / 2; yScale: 0.1 + 0.9 * track.wavy }
                     WaveView { anchors.fill: parent; peaks: player.wave; color: pma.containsMouse ? "#80ffffff" : "#55ffffff" }
                     Item {
                         width: parent.width * prog.frac
@@ -578,7 +588,8 @@ Window {
                     }
                 }
                 Rectangle {
-                    visible: !track.hasWave
+                    visible: opacity > 0
+                    opacity: 1 - track.wavy
                     width: parent.width * prog.frac
                     height: parent.height
                     radius: 3 * player.round
@@ -644,7 +655,7 @@ Window {
         width: Math.min(implicitWidth, parent.width - 80)
         elide: Text.ElideRight
         Rectangle { z: -1; anchors.fill: parent; anchors.margins: -10; anchors.leftMargin: -18; anchors.rightMargin: -18
-            radius: (height / 2) * player.round; color: "#d8101018"; visible: toast.text !== "" }
+            radius: (height / 2) * player.roundWin; color: "#d8101018"; visible: toast.text !== "" }
         text: player.toast || player.status
         color: "#e0e0ee"
         font.family: win.fontName
@@ -705,6 +716,8 @@ Window {
     }
     }     // page
 
+    AutoScroll { objectName: "autoScroll"; anchors.fill: parent; z: 100 }
+
     // края окна — менять размер мышью
     component Grip: MouseArea {
         property int edges
@@ -725,7 +738,7 @@ Window {
         id: wb
         property string kind
         signal clicked
-        width: 24; height: 24; radius: 12 * player.round
+        width: 24; height: 24; radius: 12 * player.roundBtn
         color: wm.pressed ? "#50ffffff" : wm.containsMouse ? "#34ffffff" : "#1effffff"
         Text { textFormat: Text.PlainText; visible: wb.kind === "help"; anchors.centerIn: parent; text: "?"; color: "#ffffff"; font.family: win.fontName; font.pixelSize: 14; font.bold: true }
         Rectangle { visible: wb.kind === "min"; x: 8; y: 14; width: 8; height: 2; color: "#ffffff" }

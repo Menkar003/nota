@@ -12,7 +12,8 @@ import re
 from pathlib import Path
 
 from .. import library, ytm
-from ..kind import FILES, NAME
+from .. import kind as KIND
+from ..kind import NAME
 from ..shelf import Shelf
 from ..i18n import T
 
@@ -74,6 +75,28 @@ class Index(Shelf):
                  by_file=many(new.by_file), by_artist=many(new.by_artist), albums=many(new.albums), by_album=many(new.by_album))
         self.__dict__.update(d)
 
+    SHARED = ("cfg", "tracks", "pics", "current", "queue", "marked", "path_idx", "own_adir", "_new", "_aside")
+
+    def turn(self) -> bool:
+        """Вид ноты сменили на ходу (kind.use): в этой же библиотеке — другой состав. Сами песни и их номера остаются, поэтому
+        очередь и то, что играет, не замечают ничего. False — файлы ещё не читали, их надо прочитать (load в стороне) и принять (adopt)."""
+        aside = self.__dict__.setdefault("_aside", {})
+        aside[type(self)] = {k: v for k, v in self.__dict__.items() if k not in self.SHARED}
+        to = Index if KIND.FILES else YtIndex
+        was = aside.pop(to, None)
+        self.__class__, self._new = to, None
+        self.__dict__.update({k: v for k, v in Index(self.cfg).__dict__.items() if k not in self.SHARED})
+        if to is YtIndex:
+            if was is None:
+                self.load()
+            for i in sorted(was["kept"] if was else ()):      # альбом у песни мог за это время найтись — разложить заново
+                self.keep(i)
+            return True
+        if was and was["kept"]:
+            self.__dict__.update(was)
+            return True
+        return False
+
     # ---------- песни с YouTube: лежат в tracks, но в саму библиотеку (kept, albums) не попадают ----------
     def is_yt(self, i) -> bool:
         return i is not None and 0 <= i < len(self.tracks) and isinstance(self.tracks[i], ytm.YtTrack)
@@ -87,6 +110,26 @@ class Index(Shelf):
     @adir.setter
     def adir(self, f):
         self.__dict__["own_adir"] = f
+
+    def retag(self, i, new):
+        """Песне с YouTube нашёлся альбом. Лежит в библиотеке — переложить: ключ альбома стал другим."""
+        t, old = self.tracks[i], self.album_of(i)
+        was = i in self.kept
+        t.album, t.album_id, t.year, t.artist_id = new.album, new.album_id, t.year or new.year, t.artist_id or new.artist_id
+        if old in self.pics:
+            self.pics.setdefault(self.album_of(i), self.pics[old])
+        if not was:
+            return
+        self.kept.discard(i)
+        self.by_artist[old[0]].remove(i)
+        self.albums[old].remove(i)
+        if not self.albums[old]:
+            for d in (self.albums, self.album_groups, self.album_meta):
+                d.pop(old, None)
+            for keys in self.editions.values():
+                if old in keys:
+                    keys.remove(old)
+        self.keep(i)
 
     def album_of(self, i):
         return (self.tracks[i].group_artist, self.adir(self.tracks[i])) if self.is_yt(i) else Shelf.album_of(self, i)
@@ -161,7 +204,7 @@ class Index(Shelf):
                                       playing=cur_album in akeys, kind="collection"))
             groups.sort(key=lambda g: (g[0].casefold(), self.album_meta[self.editions[g][0]][1] or "9999",
                                        self.album_meta[self.editions[g][0]][0].casefold()))
-            if a is None and not FILES:             # вся история — недавнее первым
+            if a is None and not KIND.FILES:             # вся история — недавнее первым
                 groups.sort(key=lambda g: -max((self.tracks[i].played for k in self.editions[g] for i in self.albums[k]), default=0))
             for g in groups:
                 eds = self.editions[g]
@@ -244,21 +287,6 @@ class Index(Shelf):
 
 class YtIndex(Index):
     """Своей музыки нет: библиотека — то, что включали. Хранится в ~/.local/state/<имя>/library.json, пишет session.py."""
-    def is_yt(self, i) -> bool:
-        return i is not None and 0 <= i < len(self.tracks)
-
-    # ---------- состав ----------
-    @staticmethod
-    def adir(t) -> str:
-        """Чем альбом отличается от других: номер на YT Music, иначе исполнитель и название."""
-        return "yt:" + (t.album_id or f"{t.group_artist}/{t.album or t.vid}")
-
-    def album_of(self, i):
-        if i is None or not 0 <= i < len(self.tracks):
-            return None
-        t = self.tracks[i]
-        return (t.group_artist, self.adir(t))
-
     def load(self, progress=None):
         try:
             rows = json.loads(FILE.read_text())["tracks"]
@@ -276,19 +304,7 @@ class YtIndex(Index):
 
     def dump(self, order) -> dict:
         """Библиотека и всё, что стоит в очереди (чтобы очередь пережила перезапуск)."""
-        return dict(tracks=[dict(self.tracks[i].dump(), kept=i in self.kept) for i in sorted(self.kept | set(order))])
-
-    def add_files(self, tracks) -> list[int]:
-        out = []
-        for t in tracks:
-            i = self.path_idx.get(t.uid)
-            if i is None:
-                self.tracks.append(t)
-                i = self.path_idx[t.uid] = len(self.tracks) - 1
-            if t.cover:
-                self.pics.setdefault(self.album_of(i), t.cover)
-            out.append(i)
-        return out
+        return dict(tracks=[dict(self.tracks[i].dump(), kept=i in self.kept) for i in sorted(self.kept | set(order)) if self.is_yt(i)])
 
     def keep(self, i) -> bool:
         """В библиотеку. True — раньше там не было."""
@@ -307,22 +323,6 @@ class YtIndex(Index):
             self.editions.setdefault((g, library.album_norm(title)), []).append(akey)
         return True
 
-    def instr_mode(self, idx) -> str:
-        return "auto"
 
-    def instr_backdrop(self, idx) -> str:      # жанра YT Music не сообщает
-        return (self.cfg.get("scenes") or {}).get(self.tracks[idx].group_artist, "")
-
-    def cover_for_track(self, idx) -> bytes | None:
-        t = self.tracks[idx]
-        return ytm.picture(t.cover or self.pics.get(self.album_of(idx), ""), 1200)
-
-    def cover_for_album(self, akey, online=None) -> bytes | None:
-        url = self.pics.get(akey, "")
-        return ytm.picture(url, THUMB_PX) if url and online else None
-
-    # ---------- сетка ----------
-
-
-if not FILES:
-    Index = YtIndex  # noqa: F811
+def make(cfg: dict) -> Index:
+    return (Index if KIND.FILES else YtIndex)(cfg)

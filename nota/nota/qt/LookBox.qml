@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Effects
 import QtQuick.Controls.Basic
 
-// «Внешний вид»: страница поверх песен. Слева настройки (каждый выбор нарисован), справа пример; всё меняется сразу.
+// «Настройки»: страница поверх песен. Слева настройки (каждый выбор нарисован), справа пример; всё меняется сразу.
 FocusScope {
     id: box
     property color accent
@@ -11,9 +11,11 @@ FocusScope {
     property var before: ({})                        // каким вид был, когда открыли
     property bool shown: false
     readonly property var look: player.look
+    property bool parts: false                       // раскрыто «По частям»
+    readonly property bool custom: look.cor_cover >= 0 || look.cor_btn >= 0 || look.cor_card >= 0 || look.cor_win >= 0
     signal closed
     signal keyPressed(var e)
-    function open() { before = player.look; samples = browser.samples(); browser.askLinks(); player.loadIcons(); shown = true; pull(); flick.contentY = 0; forceActiveFocus() }
+    function open() { before = player.look; parts = custom; samples = browser.samples(); browser.askLinks(); player.loadIcons(); shown = true; pull(); flick.contentY = 0; forceActiveFocus() }
     function close() { if (!shown) return; shown = false; closed() }
     visible: opacity > 0
     enabled: shown
@@ -65,6 +67,7 @@ FocusScope {
         { name: qsTr("Чёрная"), accent: "#c9c9d2", bg: "#080808", sung: "#ffffff", corner: 0, font: "Inter", words: "Oswald" }
     ]
     function isTheme(t) {
+        if (custom) return false                     // тема вернула бы части к общей — значит, вид уже не она
         for (var k in t) if (k !== "name" && look[k] !== t[k] && !((k === "font" || k === "words") && player.fonts.indexOf(t[k]) < 0)) return false
         return true
     }
@@ -80,7 +83,7 @@ FocusScope {
         property string label
         default property alias art: artBox.data
         signal clicked
-        radius: 10 * player.round
+        radius: 10 * player.roundCard
         color: on ? Qt.alpha(box.accent, 0.28) : cm.containsMouse ? "#20ffffff" : "#10ffffff"
         border.width: on ? 2 : 1
         border.color: on ? box.accent : "#18ffffff"
@@ -93,7 +96,7 @@ FocusScope {
         id: btn
         property string label
         signal clicked
-        width: bl.implicitWidth + 28; height: 36; radius: 18 * player.round
+        width: bl.implicitWidth + 28; height: 36; radius: 18 * player.roundBtn
         color: bm.containsMouse ? "#30ffffff" : "#18ffffff"
         opacity: enabled ? 1 : 0.4
         Label { id: bl; anchors.centerIn: parent; text: btn.label; font.weight: Font.DemiBold }
@@ -167,7 +170,7 @@ FocusScope {
     Item {
         id: top
         x: 28; y: 10; width: parent.width - 56; height: 44
-        Label { text: qsTr("Внешний вид"); font.pixelSize: 24; font.bold: true; anchors.verticalCenter: parent.verticalCenter; width: Math.max(0, parent.width - topBtns.width - 12); elide: Text.ElideRight }
+        Label { text: qsTr("Настройки"); font.pixelSize: 24; font.bold: true; anchors.verticalCenter: parent.verticalCenter; width: Math.max(0, parent.width - topBtns.width - 12); elide: Text.ElideRight }
         Row {
             id: topBtns
             anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
@@ -230,7 +233,7 @@ FocusScope {
                         label: modelData[0]
                         on: box.part === modelData[1]
                         onClicked: box.part = modelData[1]
-                        Rectangle { anchors.fill: parent; radius: 6 * player.round; border.color: "#30ffffff"
+                        Rectangle { anchors.fill: parent; radius: 6 * player.roundCard; border.color: "#30ffffff"
                             color: parent.parent.modelData[1] === "accent" ? player.accent : parent.parent.modelData[1] === "bg" ? player.bg : box.sung }
                     }
                 }
@@ -239,7 +242,7 @@ FocusScope {
                 spacing: 8
                 Btn { label: box.own ? qsTr("Брать цвет от обложки") : qsTr("Сейчас — от обложки"); enabled: box.own; onClicked: { player.setLook(box.part, ""); box.pull() } }
                 Rectangle {
-                    width: 104; height: 36; radius: 8 * player.round; color: "#14ffffff"
+                    width: 104; height: 36; radius: 8 * player.roundCard; color: "#14ffffff"
                     border.color: hex.activeFocus ? box.accent : "#20ffffff"
                     TextInput {
                         id: hex
@@ -259,7 +262,7 @@ FocusScope {
                     model: 12
                     Rectangle {
                         required property int index
-                        width: 28; height: 28; radius: 14 * player.round
+                        width: 28; height: 28; radius: 14 * player.roundBtn
                         color: box.part === "bg" ? Qt.hsla(index / 12, 0.45, 0.11, 1) : Qt.hsla(index / 12, 0.85, 0.66, 1)
                         border.width: qm.containsMouse ? 2 : 1; border.color: qm.containsMouse ? "#ffffff" : "#30ffffff"
                         MouseArea { id: qm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { player.setLook(box.part, parent.color.toString()); box.pull() } }
@@ -295,6 +298,44 @@ FocusScope {
                 }
             }
             Slide { value: box.look.corner / 2; onMoved: (v) => player.setLook("corner", v * 2) }
+            Rectangle {
+                objectName: "lookPartsBtn"
+                width: pl.implicitWidth + 44; height: 36; radius: 18 * player.roundBtn
+                color: pa.containsMouse ? "#30ffffff" : "#18ffffff"
+                Label { id: pl; x: 16; anchors.verticalCenter: parent.verticalCenter; text: qsTr("По частям"); font.weight: Font.DemiBold }
+                Label { x: parent.width - 22; anchors.verticalCenter: parent.verticalCenter; text: "›"; font.pixelSize: 18
+                    rotation: box.parts ? 90 : 0; Behavior on rotation { NumberAnimation { duration: 220 } } }
+                MouseArea { id: pa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: box.parts = !box.parts }
+            }
+            Item {                                   // высота 0 — Column его пропускает
+                objectName: "lookParts"
+                width: parent.width; height: box.parts ? pg.implicitHeight : 0
+                clip: true; enabled: box.parts
+                Behavior on height { enabled: box.visible; NumberAnimation { duration: 220; easing.type: Easing.InOutCubic } }
+                Grid {
+                    id: pg
+                    columns: width > 420 ? 2 : 1; columnSpacing: 16; rowSpacing: 8
+                    width: parent.width
+                    Repeater {
+                        model: [[qsTr("Обложки"), "cor_cover"], [qsTr("Кнопки"), "cor_btn"], [qsTr("Карточки и строки"), "cor_card"], [qsTr("Окно и окошки"), "cor_win"]]
+                        Column {
+                            id: pt
+                            required property var modelData
+                            readonly property bool mine: box.look[modelData[1]] >= 0
+                            width: (pg.width - (pg.columns - 1) * pg.columnSpacing) / pg.columns
+                            Item {
+                                width: parent.width; height: 30
+                                Label { anchors.verticalCenter: parent.verticalCenter; text: pt.modelData[0]; width: parent.width - (pt.mine ? back.width : same.implicitWidth) - 8 }
+                                Note { id: same; visible: !pt.mine; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: qsTr("как общая") }
+                                Btn { id: back; objectName: "back-" + pt.modelData[1]; visible: pt.mine; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                                    height: 28; label: qsTr("Как общая"); onClicked: player.setLook(pt.modelData[1], -1) }
+                            }
+                            Slide { opacity: pt.mine ? 1 : 0.45; value: (pt.mine ? box.look[pt.modelData[1]] : box.look.corner) / 2
+                                onMoved: (v) => player.setLook(pt.modelData[1], v * 2) }
+                        }
+                    }
+                }
+            }
 
             Title { text: qsTr("Размер обложек") }
             Row {
@@ -310,7 +351,7 @@ FocusScope {
                         Row {
                             anchors.centerIn: parent; spacing: 4
                             Repeater { model: tc.modelData[2]
-                                Rectangle { width: Math.min(46, (76 - 4 * tc.modelData[2]) / tc.modelData[2] + 2); height: width; radius: 4 * player.round; color: Qt.alpha(box.accent, 0.6) } }
+                                Rectangle { width: Math.min(46, (76 - 4 * tc.modelData[2]) / tc.modelData[2] + 2); height: width; radius: 4 * player.roundCover; color: Qt.alpha(box.accent, 0.6) } }
                         }
                     }
                 }
@@ -410,14 +451,22 @@ FocusScope {
                         on: (player.music === "yt") === (modelData[0] === "yt"); onClicked: if (!on) player.setMusic(modelData[0])
                         Label { anchors.fill: parent; text: mcard.modelData[1]; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9 } } }
             }
-            Note { visible: player.music !== "yt"; text: qsTr("При запуске открывать:") }
+            Item {                                          // выезжает и прячется плавно
+                id: firstBox; readonly property bool on: player.music !== "yt"
+                width: parent.width; height: on ? firstCol.height : 0; opacity: on ? 1 : 0; visible: height > 0; clip: true
+                Behavior on height { enabled: box.shown; NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+                Behavior on opacity { enabled: box.shown; NumberAnimation { duration: 240 } }
+                Column { id: firstCol; width: parent.width; spacing: col.spacing
+            Note { text: qsTr("При запуске открывать:") }
             Row {
-                visible: player.music !== "yt"; spacing: 10
+                spacing: 10
                 Repeater { model: [["both", "YouTube Music"], ["files", qsTr("Моя музыка")]]
                     Card { id: ocard; required property var modelData; objectName: "first-" + modelData[0]; width: (col.width - 10) / 2; height: 46; on: player.music === modelData[0]; onClicked: player.setMusic(modelData[0])
                         Label { anchors.fill: parent; text: ocard.modelData[1]; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter } } }
             }
-            Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Моя музыка — файлы из папки «Музыка» на компьютере. Нота перезапустится сама, песня останется та же.") }
+                }
+            }
+            Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Моя музыка — файлы из папки «Музыка» на компьютере. Меняется сразу, песня играет дальше.") }
 
             Title { text: qsTr("Язык") }
             Row {
@@ -485,11 +534,11 @@ FocusScope {
         Rectangle {                                  // маленькая нота
             id: mini
             width: parent.width; height: Math.max(150, Math.min(demo.room, 290))
-            radius: 15 * player.round; color: player.bg; border.color: "#30ffffff"; clip: true
+            radius: 15 * player.roundWin; color: player.bg; border.color: "#30ffffff"; clip: true
             Image { anchors.fill: parent; anchors.margins: 1; source: player.backUrl; opacity: box.look.back }
-            Rectangle { id: ms; x: 1; y: 1; width: 92; height: parent.height - 47; topLeftRadius: 15 * player.round; color: Qt.rgba(0, 0, 0, box.look.side)
+            Rectangle { id: ms; x: 1; y: 1; width: 92; height: parent.height - 47; topLeftRadius: 15 * player.roundWin; color: Qt.rgba(0, 0, 0, box.look.side)
                 Column { x: 8; y: 12; spacing: 8
-                    Rectangle { width: 76; height: 18; radius: 5 * player.round; color: Qt.alpha(box.accent, 0.25); border.color: Qt.alpha(box.accent, 0.7) }
+                    Rectangle { width: 76; height: 18; radius: 5 * player.roundCard; color: Qt.alpha(box.accent, 0.25); border.color: Qt.alpha(box.accent, 0.7) }
                     Repeater { model: [qsTr("Моя музыка"), qsTr("Исполнитель"), qsTr("Альбом")]
                         Label { required property string modelData; required property int index; width: 78; text: modelData; font.pixelSize: 11; font.bold: index === 0; color: index === 0 ? "#ffffff" : "#b0b0c0" } } }
             }
@@ -503,28 +552,30 @@ FocusScope {
                     readonly property real side: (parent.width + 10) / columns - 10
                     Repeater { model: mg.columns * 3
                         Column { id: cellCol; required property int index; spacing: 4
-                            Pic { n: cellCol.index; width: mg.side; height: mg.side; radius: 5 * player.round }
+                            Pic { n: cellCol.index; width: mg.side; height: mg.side; radius: 5 * player.roundCover }
                             Label { width: mg.side; font.pixelSize: 11; font.bold: true; text: box.samples.length ? box.samples[cellCol.index % box.samples.length].title : qsTr("Альбом") } } }
                 }
             }
-            Rectangle { id: mb; anchors.bottom: parent.bottom; anchors.bottomMargin: 1; x: 1; width: parent.width - 2; height: 46; bottomLeftRadius: 15 * player.round; bottomRightRadius: 15 * player.round; color: "#50000000"
-                Pic { x: 10; y: 8; n: 0; width: 30; height: 30; radius: 4 * player.round }
-                Bars { visible: box.look.strip === "wave"; x: 52; width: parent.width - 100; height: 18; anchors.verticalCenter: parent.verticalCenter }
-                Rectangle { visible: box.look.strip === "line"; x: 52; width: parent.width - 100; height: 4; radius: 2 * player.round; color: "#40ffffff"; anchors.verticalCenter: parent.verticalCenter
+            Rectangle { id: mb; anchors.bottom: parent.bottom; anchors.bottomMargin: 1; x: 1; width: parent.width - 2; height: 46; bottomLeftRadius: 15 * player.roundWin; bottomRightRadius: 15 * player.roundWin; color: "#50000000"
+                Pic { x: 10; y: 8; n: 0; width: 30; height: 30; radius: 4 * player.roundCover }
+                Bars { id: demoWave; property real part: box.look.strip === "wave" ? 1 : 0; Behavior on part { NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
+                    visible: part > 0; opacity: Math.min(1, part * 2.5); transform: Scale { origin.y: demoWave.height / 2; yScale: 0.15 + 0.85 * demoWave.part }
+                    x: 52; width: parent.width - 100; height: 18; anchors.verticalCenter: parent.verticalCenter }
+                Rectangle { opacity: 1 - demoWave.part; x: 52; width: parent.width - 100; height: 4; radius: 2 * player.round; color: "#40ffffff"; anchors.verticalCenter: parent.verticalCenter
                     Rectangle { width: parent.width * 0.4; height: 4; radius: parent.radius; color: box.accent } }
-                Rectangle { anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; width: 24; height: 24; radius: 12 * player.round; color: box.accent
+                Rectangle { anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; width: 24; height: 24; radius: 12 * player.roundBtn; color: box.accent
                     Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "▶"; font.pixelSize: 10; color: "#0c0c12" } }
             }
         }
         Note { text: qsTr("Пример: слова в zen") }
         Rectangle {
             width: parent.width; height: Math.max(140, Math.min(demo.room, 230))
-            radius: 15 * player.round; border.color: "#30ffffff"; clip: true
+            radius: 15 * player.roundWin; border.color: "#30ffffff"; clip: true
             gradient: Gradient {
                 GradientStop { position: 0; color: Qt.lighter(player.bg, 1.35) }
                 GradientStop { position: 1; color: Qt.darker(player.bg, 1.5) }
             }
-            Pic { id: zc; x: 16; anchors.verticalCenter: parent.verticalCenter; n: 0; width: Math.min(130, parent.height - 40); height: width; radius: 7 * player.round }
+            Pic { id: zc; x: 16; anchors.verticalCenter: parent.verticalCenter; n: 0; width: Math.min(130, parent.height - 40); height: width; radius: 7 * player.roundCover }
             Column {
                 anchors.left: zc.right; anchors.leftMargin: 18; anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
                 spacing: 6

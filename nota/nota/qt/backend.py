@@ -32,8 +32,9 @@ from ..spectrum import RATE, Spectrum
 from . import session
 from .mpv import Mpv
 from .items import canvas_image
-from .index import Index
-from ..kind import CONFIG as CONF_DIR, FILES, MODE, MODES, NAME
+from .index import Index, make as make_index
+from .. import kind as KIND
+from ..kind import CONFIG as CONF_DIR, MODES, NAME
 from .. import i18n
 from ..i18n import T
 
@@ -169,8 +170,10 @@ def prop(typ, name, notify):
 
 # свой вид: accent, bg, sung — "#rrggbb" или "" (от обложки); corner — во сколько раз круглее углы; back — яркость размытой обложки;
 # side — темнота левой колонки; tile — ширина плитки; strip — wave / line; font, words — шрифт ноты и слов; wsize — размер слов; align — left / center
-LOOK = dict(accent="", bg="", sung="", corner=1.0, back=1.0, side=0.22, tile=210.0, strip="wave", font="Noto Sans", words="Inter", wsize=1.0, align="left", glow="bright")
-LOOK_RANGE = dict(corner=(0, 2), back=(0, 1), side=(0, 0.7), tile=(140, 380), wsize=(0.6, 1.5))
+# cor_* — своё скругление части (обложки, кнопки, карточки и строки, окно и окошки); -1 — как общая (corner)
+LOOK = dict(cor_cover=-1.0, cor_btn=-1.0, cor_card=-1.0, cor_win=-1.0, accent="", bg="", sung="", corner=1.0, back=1.0, side=0.22, tile=210.0, strip="wave", font="Noto Sans", words="Inter", wsize=1.0, align="left", glow="bright")
+LOOK_PARTS = ("cor_cover", "cor_btn", "cor_card", "cor_win")
+LOOK_RANGE = dict(corner=(0, 2), cor_cover=(0, 2), cor_btn=(0, 2), cor_card=(0, 2), cor_win=(0, 2), back=(0, 1), side=(0, 0.7), tile=(140, 380), wsize=(0.6, 1.5))
 LOOK_FONTS = ["Noto Sans", "Inter", "Montserrat", "Nunito", "Comfortaa", "PT Serif", "Playfair Display", "Oswald", "Unbounded", "Caveat", "JetBrains Mono"]
 
 
@@ -187,6 +190,8 @@ def look_value(key, v):
     if key in LOOK_RANGE:
         lo, hi = LOOK_RANGE[key]
         ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+        if ok and key in LOOK_PARTS and v == -1:
+            return -1.0
         return round(min(hi, max(lo, float(v))), 3) if ok else None
     if key in ("font", "words"):
         return v if v in look_fonts() else None
@@ -210,10 +215,15 @@ class Player(QObject):
     # сигналы из фоновых потоков (Qt сам доставит их в главный)
     _coverReady = Signal(int, object)
     _lyricsReady = Signal(int, object)
+    _albumKnown = Signal(str, object)
     _toastLater = Signal(int, str)
     queueChanged = Signal()
     _libraryReady = Signal(object)
     libraryLoaded = Signal()
+    musicChanged = Signal()
+    musicTurning = Signal()              # вид ноты сейчас сменится
+    musicTurned = Signal(bool)           # сменился; True — и библиотека уже готова
+    _turnRead = Signal(int, object)
     coverData = Signal(int, object)
     seeked = Signal()
     volumeChanged = Signal()
@@ -251,7 +261,7 @@ class Player(QObject):
         self._repKeep = False         # «повторять всё» включили кнопкой — и для следующего списка
         self._moods, self._mood = [], ""      # каких похожих можно попросить и каких попросили
         self.hated: set = set()       # «не нравится» — в похожие не ставить
-        self.index = Index(self.cfg)
+        self.index = make_index(self.cfg)
         self._lucky = None             # песня, с которой начнётся «перемешать» (shuffle_soon)
         self._icon = self.cfg.get("icon") if self.cfg.get("icon") in icons.KINDS else "classic"
         self._iconPics, self._iconLock, self._iconAsked = {}, threading.Lock(), self._icon == "classic"
@@ -262,7 +272,7 @@ class Player(QObject):
             QTimer.singleShot(1500, self, lambda: self._icons_go(self._icon))
         self.tracks = self.index.tracks
         self._page = "library"
-        self._loaded = False
+        self._loaded = self._libRead = False
         self._pending: list = []
 
         self._title = self._artist = self._album = self._meta = ""
@@ -333,7 +343,7 @@ class Player(QObject):
         self._radioReady.connect(self._on_radio)
         self._slow = QTimer(self, singleShot=True, interval=900)      # быстрая загрузка — без надписи
         self._slow.timeout.connect(lambda: self.showToast(T("загружаю…")) if self._waiting or (self._live and self._pressed) or self.mpv.props.get("paused-for-cache") else None)
-        self._hoverT = QTimer(self, singleShot=True, interval=250)     # задержались мышью на песне — взять ссылку заранее
+        self._hoverT = QTimer(self, singleShot=True, interval=80)      # задержались мышью на песне — взять ссылку заранее
         self._hoverT.timeout.connect(self._hovered)
         self._hoverI, self._hoverLast = "", 0.0
         self.analyzer.on_done = lambda uid: self._instrDone.emit(uid)
@@ -348,6 +358,7 @@ class Player(QObject):
         self._vizSm = np.zeros(16)
         self._vizBass = self._vizMid = self._vizTreb = 0.0
         self._vizTime = 0.0
+        self._vizSum = [0.0, 0.0, 0.0]   # накопленные бас/середина/верх за всё время эффекта
         # визуализатор = основа (свой эффект или обложка) + иногда фильтр поверх (эффект из коллекции)
         self._vizBase, self._vizFilt = 0, -1
         self._vizPrev = (0, -1)
@@ -358,9 +369,13 @@ class Player(QObject):
         self._waveReady.connect(self._on_wave)
         self._toastLater.connect(lambda gen, s: self.showToast(s) if gen == self.gen else None)
         self._lyricsReady.connect(self._on_lyrics)
+        self._albumKnown.connect(self._on_album)
+        self._noAlbum: set = set()    # спрашивали: альбома нет (клип, чьё-то видео)
         self._libraryReady.connect(self._on_library)
         self._instrDone.connect(self._on_instr)
         self._filesReady.connect(self._on_files)
+        self._turnRead.connect(self._on_turn_read)
+        self._turnNo, self._turnWant = 0, ""
 
         self.timer = QTimer(self)
         self.timer.setInterval(16)
@@ -373,7 +388,7 @@ class Player(QObject):
     # ---------------- очередь ----------------
     def _read_paths(self, files) -> list:
         """Файлы и папки → песни (папки целиком, .cue раскрываются)."""
-        if not FILES:
+        if not KIND.FILES:
             return []
         paths = []
         for f in files:
@@ -443,6 +458,11 @@ class Player(QObject):
         if extra:
             self.play_list(self.index.add_files(extra), 0)
             self.setPage("zen")
+        self._libRead = True
+        if self._turnWant:
+            want, self._turnWant = self._turnWant, ""
+            self._turn(want)
+            self.musicChanged.emit()
         self._set("status", T("{0} треков, {1} исполнителей").format(len(self.index.kept), len(self.index.by_artist)))
 
     def play_list(self, idxs: list[int], start: int = 0, shuffle=False, repeat=False, keep=True):
@@ -600,6 +620,9 @@ class Player(QObject):
         if self.opos + 1 < len(self.order) or self.repeat_all:
             near.append(self.order[(self.opos + 1) % len(self.order)])
         self.fetch.want([self.tracks[i].vid for i in near if self.index.is_yt(i)])
+        far = [self.order[self.opos + k] for k in (1, 2, 3) if self.opos + k < len(self.order)]
+        gen = self.gen                                   # листают «дальше, дальше» — ссылки уже есть (загрузчик одну дважды не берёт)
+        self.afterSound(lambda: gen == self.gen and [self.fetch.look(self.tracks[i].vid) for i in far if self.index.is_yt(i)])
         self._more()
         nxt = [self.tracks[self.order[(self.opos + k) % len(self.order)]] for k in range(1, PREFETCH + 1)
                if self.opos + k < len(self.order) or self.repeat_all]
@@ -703,7 +726,28 @@ class Player(QObject):
                     (self.afterSound if self.fetch.slow else lambda do: do())(lambda: cover(idx))
                 self.afterSound(lambda: cover(None, near))
                 self.afterSound(lambda: gen == self.gen and threading.Thread(target=self._fetch_lyrics, args=(gen, tr, online_l), daemon=True).start())
+                if yt and not tr.album and tr.vid not in self._noAlbum:
+                    self.afterSound(lambda: gen == self.gen and threading.Thread(target=self._ask_album, args=(tr.vid,), daemon=True).start())
         QTimer.singleShot(60, rest)
+
+    def _ask_album(self, vid):
+        """На главной YouTube альбом песни не пишет — спросить отдельно."""
+        try:
+            self._albumKnown.emit(vid, ytm.album_for(vid))
+        except Exception as e:  # noqa: BLE001
+            print("nota: альбом песни:", type(e).__name__, str(e)[:120])
+
+    def _on_album(self, vid, new):
+        i = self.index.path_idx.get("yt:" + vid)
+        if not new:
+            self._noAlbum.add(vid)
+        elif i is not None and not self.tracks[i].album:
+            self.index.retag(i, new)
+            if i == self.cur_idx():
+                tr = self.tracks[i]
+                self._album = library.clean_album_title(tr.album)
+                self._meta = " · ".join(x for x in (tr.year, tr.fmt) if x)
+                self.trackChanged.emit()
 
     # ---------------- волна песни ----------------
     # ---------------- загрузка ----------------
@@ -731,7 +775,7 @@ class Player(QObject):
     def _hovered(self):
         vid, now = self._hoverI, time.monotonic()
         if vid and (self.cur_idx() is None or vid != getattr(self.tracks[self.cur_idx()], "vid", "")):
-            if now - self._hoverLast < 1:              # водят по списку — не спрашивать про каждую
+            if now - self._hoverLast < 0.35:           # водят по списку — не спрашивать про каждую
                 self._hoverT.start()
                 return
             self._hoverLast = now
@@ -794,7 +838,7 @@ class Player(QObject):
         tr.played = time.time()
         self.yt_played += 1
         i = self.cur_idx()
-        QTimer.singleShot(110, self, lambda: (FILES or self.index.keep(i)) and self.libraryChanged.emit())
+        QTimer.singleShot(110, self, lambda: (KIND.FILES or self.index.keep(i)) and self.libraryChanged.emit())
 
     def _on_audio(self, vid, rate):
         i = self.index.path_idx.get("yt:" + vid)
@@ -1147,6 +1191,14 @@ class Player(QObject):
     ownAccent = Property(bool, lambda self: bool(self._look["accent"]), notify=coverChanged)
     ownBg = Property(bool, lambda self: bool(self._look["bg"]), notify=coverChanged)
     round = Property(float, lambda self: self._look["corner"], notify=lookChanged)      # на неё умножены все скругления
+    def _part(self, key):
+        v = self._look[key]
+        return self._look["corner"] if v < 0 else v
+
+    roundCover = Property(float, lambda self: self._part("cor_cover"), notify=lookChanged)      # то же по частям
+    roundBtn = Property(float, lambda self: self._part("cor_btn"), notify=lookChanged)
+    roundCard = Property(float, lambda self: self._part("cor_card"), notify=lookChanged)
+    roundWin = Property(float, lambda self: self._part("cor_win"), notify=lookChanged)
     look = Property("QVariantMap", lambda self: dict(self._look), notify=lookChanged)
     fonts = Property("QStringList", lambda self: look_fonts(), constant=True)
 
@@ -1162,7 +1214,10 @@ class Player(QObject):
     @Slot("QVariantMap")
     def setLooks(self, new):
         """Сразу несколько настроек вида; чужое и испорченное пропускается."""
-        got = {k: v for k, x in dict(new).items() if (v := look_value(k, x)) is not None and v != self._look[k]}
+        new = dict(new)
+        if look_value("corner", new.get("corner")) is not None:      # общая меняет всё: части — снова «как общая», если не заданы тут же
+            new = {**dict.fromkeys(LOOK_PARTS, -1), **new}
+        got = {k: v for k, x in new.items() if (v := look_value(k, x)) is not None and v != self._look[k]}
         if not got:
             return
         self._look.update(got)
@@ -1470,7 +1525,10 @@ class Player(QObject):
                 self._vizBass += (tgt[0] - self._vizBass) * k
                 self._vizMid += (tgt[1] - self._vizMid) * k
                 self._vizTreb += (tgt[2] - self._vizTreb) * k
-            self._vizTime += dt * ((0.2 + 0.7 * self._vizBass) if playing else 0.06)   # спокойнее (юзер: «бешеное»)
+            dv = dt * ((0.2 + 0.7 * self._vizBass) if playing else 0.06)   # спокойнее (юзер: «бешеное»)
+            self._vizTime += dv
+            for n, x in enumerate((self._vizBass, self._vizMid, self._vizTreb)):
+                self._vizSum[n] += x * dv
         # спектр (и громкость для огня без разбора)
         spec_on = self._view == "spectrum" or (self._view == "scene" and not self._hasScene) or \
             (self.scene.backdrop == "fire" and self._sceneOn)
@@ -1537,6 +1595,8 @@ class Player(QObject):
     vizMid = prop(float, "vizMid", tick)
     vizTreb = prop(float, "vizTreb", tick)
     vizTime = prop(float, "vizTime", tick)
+    # средняя громкость за всё время: скорость в шейдере = время × средняя, растёт ровно (с текущей громкостью картинка дрожала)
+    vizAvg = Property(list, lambda self: [x / max(self._vizTime, 1e-3) for x in self._vizSum], notify=tick)
     # основа: файл шейдера, или "" — тогда основа = обложка; фильтр: файл или ""
     vizFile = Property(str, lambda self: "" if self._vizBase < 0 else "shaders/" + self.VIZ_BASE[self._vizBase]["file"],
                        notify=viewChanged)
@@ -1837,15 +1897,49 @@ class Player(QObject):
                 w.hide()
                 QTimer.singleShot(60, w, lambda w=w, how=how: (w.setWindowStates(how), w.setVisible(True), app.setQuitOnLastWindowClosed(quits)))
 
-    music = Property(str, lambda self: MODE, constant=True)          # yt / both / files, см. kind.py
+    music = Property(str, lambda self: self._turnWant or KIND.MODE, notify=musicChanged)          # yt / both / files, см. kind.py
 
     @Slot(str)
     def setMusic(self, mode):
-        """Только YouTube Music, он и своя музыка или наоборот. Библиотеку читают при запуске, поэтому нота открывается заново."""
-        if mode not in MODES or mode == MODE:
+        """Только YouTube Music, он и своя музыка или наоборот. На ходу: песня играет дальше, очередь та же."""
+        if mode not in MODES or mode == self.music:
             return
         self._save({"music": mode})
-        self._reopen()
+        self._turnWant = "" if self._libRead else mode
+        if self._libRead:                       # иначе библиотека ещё читается при запуске — сменится сразу после (_on_library)
+            self._turn(mode)
+        self.musicChanged.emit()
+
+    def _turn(self, mode):
+        if mode == KIND.MODE:
+            return
+        if (mode != "yt") == KIND.FILES:        # своя музыка есть и там и там, меняется только порядок вкладок
+            KIND.use(mode)
+            return
+        self.musicTurning.emit()
+        KIND.use(mode)
+        self._turnNo += 1
+        self._loaded = self.index.turn()
+        self.musicTurned.emit(self._loaded)
+        if self._loaded:
+            return
+
+        def go(no=self._turnNo, cfg=self.cfg):
+            side = Index(cfg)
+            side.load()
+            self._turnRead.emit(no, side._new)
+        threading.Thread(target=go, daemon=True).start()
+
+    def _on_turn_read(self, no, new):
+        if no != self._turnNo:                  # пока читали, вернули «только YouTube Music»
+            return
+        self.index._new = new
+        self.index.adopt()
+        self._loaded = True
+        self.libraryLoaded.emit()
+        for tracks, mode in self._pending:
+            self._on_files(tracks, mode)
+        self._pending = []
 
     def _reopen(self):
         i18n.again = True

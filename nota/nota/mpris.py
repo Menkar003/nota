@@ -199,6 +199,7 @@ class Mpris:
         self._last_status = None
         self._modes = None
         self._text = None      # (песня, её слова)
+        self._art = None       # (песня, ссылка на её обложку)
 
     async def start(self):
         try:
@@ -234,7 +235,9 @@ class Mpris:
             f = ART / (hashlib.sha1(cover[:65536]).hexdigest()[:16] + ".jpg")
             if not f.exists():
                 f.write_bytes(cover)
-            meta["mpris:artUrl"] = Variant("s", f.as_uri())
+            self._art = (tr.uid, f.as_uri())
+        if self._art and self._art[0] == tr.uid:   # о той же песне сказано заново (узнали альбом) — обложка остаётся
+            meta["mpris:artUrl"] = Variant("s", self._art[1])
         if self._text and self._text[0] == idx:
             meta["xesam:asText"] = Variant("s", self._text[1])
         self.player.meta = meta

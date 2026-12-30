@@ -12,6 +12,10 @@ layout(std140, binding = 0) uniform buf {
     float u_loud;
     float u_beat;
     vec2 u_res;
+    float u_abass;   // nota: средние за всё время — для скоростей (время × громкость дрожало)
+    float u_amid;
+    float u_atreb;
+    float u_aloud;
 };
 layout(binding = 1) uniform sampler2D u_src;
 vec2 tc;
@@ -56,7 +60,7 @@ vec2 reflectUV(vec2 uv, float segments, vec2 c, float aspect) {
 vec2 fractalFold(vec2 uv, float zoom, float t, vec2 c, float aspect) {
     vec2 p = uv;
     for (int i = 0; i < 4; i++) { // Increase the number of folds for more complex patterns
-        p = abs((p - c) * (zoom + 0.10 * sin(t * (0.35 + amp_low * 0.2) + float(i)))) - 0.5 + c;
+        p = abs((p - c) * (zoom + 0.10 * sin(t * (0.35 + u_abass * 0.2) + float(i)))) - 0.5 + c;
         if (i % 2 == 0) { // Alternate between rotation and scaling for more chaos
             p = rotateUV(p, t * 0.12 + float(i) * 0.07, c, aspect);
         } else {
@@ -86,10 +90,10 @@ void main(void) {
     float phase = sin(dist * 8.0 - time_f * 2.0);
     float rippleStrength = 0.02 + ((0.05 + amp_rms * 0.04) * A); 
     vec2 rippledUV = uv + (normPos * phase * rippleStrength);
-    float seg = 4.0 + (2.0 + amp_mid * 2.0) * sin(time_f * 0.1);
+    float seg = 4.0 + (2.0 + u_amid * 2.0) * sin(time_f * 0.1);
     vec2 kUV = reflectUV(rippledUV, seg, m, aspect);
     kUV = diamondFold(kUV, m, aspect);
-    float foldZoom = 1.05 + (0.1 + amp_low * 0.4) * sin(time_f * 0.2);
+    float foldZoom = 1.05 + (0.1 + u_abass * 0.4) * sin(time_f * 0.2);
     kUV = fractalFold(kUV, foldZoom, time_f, m, aspect);
     vec2 mapUV = (kUV - m) * vec2(aspect, 1.0);
     mapUV *= 0.8; 

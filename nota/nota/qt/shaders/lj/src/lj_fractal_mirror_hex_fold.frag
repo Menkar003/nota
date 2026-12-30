@@ -12,6 +12,10 @@ layout(std140, binding = 0) uniform buf {
     float u_loud;
     float u_beat;
     vec2 u_res;
+    float u_abass;   // nota: средние за всё время — для скоростей (время × громкость дрожало)
+    float u_amid;
+    float u_atreb;
+    float u_aloud;
 };
 layout(binding = 1) uniform sampler2D u_src;
 vec2 tc;
@@ -72,7 +76,7 @@ void main(void) {
     hexUV = mirror(fract(hexUV));
 
     vec4 tex = texture(samp, hexUV);
-    float ring = abs(sin(rad * 20.0 - t * 2.0 * (1.0 + aLow)));
+    float ring = abs(sin(rad * 20.0 - t * 2.0 * (1.0 + u_abass)));
     ring = smoothstep(0.8, 1.0, ring) * 0.2 * aHigh;
     tex.rgb += ring;
 

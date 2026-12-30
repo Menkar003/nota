@@ -11,7 +11,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer
 
-from ..kind import FILES, NAME
+from .. import kind as KIND
+from ..kind import NAME
 
 DIR = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / NAME
 
@@ -49,7 +50,7 @@ def read_yt(folder: Path = DIR) -> list:
     """Песни с YouTube из прошлого сеанса — и из того, что был в другом виде ноты (со своей музыкой или без)."""
     from .. import ytm
     got = {}
-    for name in ("youtube.json", "library.json") if FILES else ("youtube.json",):
+    for name in ("youtube.json", "library.json") if KIND.FILES else ("youtube.json",):
         try:
             for d in json.loads((folder / name).read_text())["tracks"]:
                 if t := ytm.load_track(d):
@@ -87,16 +88,17 @@ class Session(QObject):
         player.pausedChanged.connect(self.later.start)
         player.seeked.connect(self.later.start)
         self.beat.start()
+        player.musicTurning.connect(self.save)          # пока вид ноты прежний: у каждого своя библиотека на диске
 
     def save(self):
         p = self.player
         if not p.order or p.opos < 0:
             return
         try:
-            now = (list(p.order), list(p.mine), p.repeat_all, p.repeat_one, p.radio, p.yt_played if FILES else len(p.index.kept))
+            now = (KIND.FILES, list(p.order), list(p.mine), p.repeat_all, p.repeat_one, p.radio, p.yt_played if KIND.FILES else len(p.index.kept))
             if now != self._was:
                 self.stamp = f"{time.time():.3f}"
-                _write(self.folder / ("youtube.json" if FILES else "library.json"), dict(tracks=p.index.dump_yt(p.order)) if FILES else p.index.dump(p.order))
+                _write(self.folder / ("youtube.json" if KIND.FILES else "library.json"), dict(tracks=p.index.dump_yt(p.order)) if KIND.FILES else p.index.dump(p.order))
                 _write(self.folder / "queue.json", dict(
                     stamp=self.stamp, order=[p.tracks[i].uid for i in p.order], mine=p.mine,
                     repeat=p.repeat_all, one=p.repeat_one, radio=p.radio, auto=[p.tracks[i].uid for i in p.auto if i in p.order], opos=p.opos, pos=0.0))

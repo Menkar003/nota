@@ -28,7 +28,7 @@ Popup {
     padding: 6
     enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 120 } }
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 90 } }
-    background: Rectangle { radius: 12 * player.round; color: Qt.tint("#fa141418", Qt.alpha(menu.accent, 0.14)); border.color: "#28ffffff" }
+    background: Rectangle { radius: 12 * player.roundWin; color: Qt.tint("#fa141418", Qt.alpha(menu.accent, 0.14)); border.color: "#28ffffff" }
     contentItem: ListView {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
@@ -38,7 +38,7 @@ Popup {
             delegate: Rectangle {
                 id: mi
                 required property var modelData
-                width: 234; height: 36; radius: 8 * player.round
+                width: 234; height: 36; radius: 8 * player.roundCard
                 color: mim.containsMouse ? Qt.alpha(menu.accent, 0.4) : "transparent"
                 Text { x: 14; width: parent.width - 24; elide: Text.ElideRight; textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: mi.modelData[0]; color: "#ececf4"
                     font.family: menu.fontName; font.pixelSize: 14 }

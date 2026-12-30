@@ -148,7 +148,8 @@
   "file": "lj/lj_frac_mir.frag.qsb",
   "name": "узор: frac mir",
   "kind": "lj",
-  "src": "F/frac_mir.glsl"
+  "src": "F/frac_mir.glsl",
+  "strobe": true
  },
  {
   "file": "lj/lj_frac_shader02_dmd6i_bowl.frag.qsb",

@@ -89,7 +89,7 @@ ListView {
             Rectangle {
                 visible: !home.artistPage && browser.homeState === "error"
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: 150; height: 36; radius: 18 * player.round; color: rm.containsMouse ? Qt.lighter(home.accent, 1.15) : home.accent
+                width: 150; height: 36; radius: 18 * player.roundBtn; color: rm.containsMouse ? Qt.lighter(home.accent, 1.15) : home.accent
                 Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: qsTr("Ещё раз"); color: "#0c0c12"; font.family: home.fontName; font.pixelSize: 14; font.bold: true }
                 MouseArea { id: rm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.loadHome() }
             }
@@ -100,7 +100,7 @@ ListView {
         property string label
         property bool can: true
         signal clicked
-        width: 32; height: 32; radius: 16 * player.round
+        width: 32; height: 32; radius: 16 * player.roundBtn
         color: am.containsMouse && can ? "#30ffffff" : "#14ffffff"
         opacity: can ? 1 : 0.35
         Text { textFormat: Text.PlainText; anchors.centerIn: parent; anchors.verticalCenterOffset: -2; text: parent.label; color: "#ffffff"; font.pixelSize: 22 }
@@ -115,7 +115,7 @@ ListView {
         property bool mix: false          // рядом с ▶ — «перемешать»
         signal play
         signal shuffle
-        radius: 8 * player.round
+        radius: 8 * player.roundCover
         color: "#1cffffff"
         // Размер букв НЕ привязывать к ширине: очередь едет — размер новый на каждом кадре, и система каждый раз заново ищет, в каком из
         // шрифтов есть ♪. Когда шрифтов тысячи, это 10–15 мс на кадр (28.12). Буквы постоянные, а величину меняет scale.
@@ -131,14 +131,14 @@ ListView {
         Rectangle {
             visible: pic.playing && pic.btn >= 40
             anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 8
-            width: 28; height: 28; radius: 14 * player.round
+            width: 28; height: 28; radius: 14 * player.roundBtn
             color: home.accent
             Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "♪"; color: "#0c0c12"; font.pixelSize: 15; font.bold: true }
         }
         Rectangle {
             anchors.right: pic.btn < 40 ? undefined : parent.right; anchors.bottom: pic.btn < 40 ? undefined : parent.bottom; anchors.margins: 10
             anchors.centerIn: pic.btn < 40 ? parent : undefined
-            width: pic.btn; height: width; radius: (width / 2) * player.round
+            width: pic.btn; height: width; radius: (width / 2) * player.roundBtn
             color: pm.containsMouse ? Qt.lighter(home.accent, 1.2) : home.accent
             opacity: pic.hot || pm.containsMouse ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 150 } }
@@ -149,7 +149,7 @@ ListView {
             objectName: "mixBtn"
             visible: pic.mix && opacity > 0
             anchors.right: parent.right; anchors.rightMargin: 62; anchors.bottom: parent.bottom; anchors.bottomMargin: 13
-            width: 38; height: 38; radius: 19 * player.round
+            width: 38; height: 38; radius: 19 * player.roundBtn
             color: xm.containsMouse ? "#f0303040" : "#d0181822"
             opacity: pic.hot || pm.containsMouse || xm.containsMouse ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 150 } }
@@ -172,7 +172,8 @@ ListView {
         readonly property real calmCell: home.cellAt(calmW)
         readonly property real calmCard: home.cardAt(calmW)
         readonly property real calmSongW: home.songAt(calmW)
-        readonly property int cap: 60          // сразу строить сотни карточек — рывок
+        // на странице всех дисков исполнителя — без предела: ради всех туда и пришли
+        readonly property int cap: home.artistPage && browser.pageId.startsWith("discs:") ? 100000 : 60          // сразу строить сотни карточек — рывок
         readonly property bool list: songs && home.artistPage       // песни исполнителя — списком, как в альбоме
         width: home.width
         height: 46 + row.height + 28
@@ -187,6 +188,7 @@ ListView {
             elide: Text.ElideRight
         }
         Row {
+            id: arrows
             anchors.right: parent.right; anchors.rightMargin: home.pad
             y: 4
             spacing: 8
@@ -208,6 +210,14 @@ ListView {
             text: qsTr("Показать все (") + shelf.items.length + ")"
             color: owm.containsMouse ? "#ffffff" : Qt.lighter(home.accent, 1.5); font.family: home.fontName; font.pixelSize: 14; font.bold: true
             MouseArea { id: owm; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.selectArtist(0) }
+        }
+        Text { textFormat: Text.PlainText;               // альбомы и синглы исполнителя — все на одной странице
+            objectName: "discsAll"
+            visible: home.artistPage && shelf.items.length > 0 && !!shelf.items[0].more
+            anchors.right: parent.right; anchors.rightMargin: home.pad + (arrows.visible ? 96 : 0); y: 12
+            text: qsTr("Все") + "  ›"
+            color: dcm.containsMouse ? "#ffffff" : Qt.lighter(home.accent, 1.5); font.family: home.fontName; font.pixelSize: 14; font.bold: true
+            MouseArea { id: dcm; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.openDiscs(shelf.index) }
         }
         GridView {
             id: row
@@ -277,7 +287,7 @@ ListView {
                 transform: Translate { x: row.line ? cell.col * (row.step - row.cellWidth) + row.contentX - row.pos : shelf.full ? row.grow * (cell.index % home.fullCols) : 0; y: shelf.full ? row.grow * Math.floor(cell.index / home.fullCols) : 0 }
                 readonly property bool cur: player.title !== "" && (modelData.kind === "song" ? player.title === modelData.title && player.artist === modelData.sub
                                                                               : (modelData.kind === "album" || modelData.kind === "own") && player.album === modelData.title)
-                Rectangle { visible: shelf.songs; anchors.fill: parent; anchors.rightMargin: 12; anchors.margins: 2; radius: 8 * player.round; color: cm.containsMouse ? "#14ffffff" : "transparent" }
+                Rectangle { visible: shelf.songs; anchors.fill: parent; anchors.rightMargin: 12; anchors.margins: 2; radius: 8 * player.roundCard; color: cm.containsMouse ? "#14ffffff" : "transparent" }
                 MouseArea { id: cm; anchors.fill: parent; anchors.rightMargin: shelf.songs ? 0 : 20; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     onContainsMouseChanged: if (shelf.songs) browser.hoverHome(shelf.index, containsMouse ? cell.index : -1)
@@ -292,7 +302,7 @@ ListView {
                         x: (2 - index) * 5; y: 10 - (2 - index) * 5
                         width: row.card; height: row.card
                         transform: Scale { xScale: 1 + row.grow / row.card; yScale: xScale }
-                        radius: 8 * player.round
+                        radius: 8 * player.roundCover
                         color: Qt.hsla(home.accent.hslHue, 0.25, 0.16 + 0.05 * index, 1)
                         border.color: "#30ffffff"
                     }
@@ -305,7 +315,7 @@ ListView {
                     Behavior on scale { NumberAnimation { duration: 140 } }
                     width: shelf.songs ? 44 : row.card; height: width
                     transform: Scale { xScale: shelf.songs ? 1 : 1 + row.grow / row.card; yScale: xScale }
-                    radius: (shelf.songs ? 4 : 8) * player.round
+                    radius: (shelf.songs ? 4 : 8) * player.roundCover
                     btn: shelf.songs ? 28 : 44
                     source: cell.modelData.pic
                     hot: cm.containsMouse
@@ -345,7 +355,9 @@ ListView {
                     spacing: 1
                     Text { width: parent.width; elide: Text.ElideRight; text: cell.modelData.title; textFormat: Text.PlainText
                         color: cell.cur ? Qt.lighter(home.accent, 1.5) : "#ececf4"; font.family: home.fontName; font.pixelSize: 14; font.weight: Font.DemiBold }
-                    Text { visible: !shelf.list; width: parent.width; elide: Text.ElideRight; text: cell.modelData.sub; textFormat: Text.PlainText
+                    Text { visible: !shelf.list; width: parent.width; elide: Text.ElideRight; textFormat: Text.PlainText
+                        // на плитке не видно, песня это или альбом: у альбомов слово уже есть, у песни пишем сами
+                        text: (!shelf.songs && cell.modelData.kind === "song" ? qsTr("Трек") + (cell.modelData.sub ? " · " : "") : "") + cell.modelData.sub
                         color: sm.containsMouse ? "#ffffff" : "#9a9aac"; font.underline: sm.containsMouse; font.family: home.fontName; font.pixelSize: 12
                         MouseArea { id: sm; width: Math.min(parent.width, parent.implicitWidth); height: parent.height      // у песни имя — ссылка
                             enabled: cell.modelData.kind === "song"; hoverEnabled: true; cursorShape: Qt.PointingHandCursor

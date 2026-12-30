@@ -126,7 +126,7 @@ def main():
     update.begin()
     from .. import i18n
     from . import items, session
-    from .glide import Glide
+    from .glide import AutoScroll, Glide
     from .backend import Player, CoverProvider
     from .browse import Browser, ThumbProvider
     if WIN:
@@ -227,7 +227,7 @@ def main():
             browser.openLink(x)
     player.window = root
     keep_lean(app, player)
-    glide = Glide(root)  # noqa: F841
+    glide, auto = Glide(root), AutoScroll(root)  # noqa: F841
 
     mpris = MprisQt(player)
     for sig in (signal.SIGINT, signal.SIGTERM):

@@ -12,16 +12,20 @@ layout(std140, binding = 0) uniform buf {
     float u_loud;
     float u_beat;
     vec2 u_res;
+    float u_abass;   // nota: средние за всё время — для скоростей (время × громкость дрожало)
+    float u_amid;
+    float u_atreb;
+    float u_aloud;
 };
 layout(binding = 1) uniform sampler2D u_src;
 vec2 tc;
 vec4 color;
 #define samp u_src
-#define time_f u_time
+#define time_f (u_time * 0.2)   // nota: без этого узор меняется каждый кадр — рябь
 #define iResolution u_res
 #define iMouse vec4(0.0)
-#define amp u_loud
-#define uamp u_loud
+#define amp u_aloud   // nota: геометрия — от средней громкости, иначе узор пересобирается каждый кадр
+#define uamp u_aloud   // nota: геометрия — от средней громкости, иначе узор пересобирается каждый кадр
 #define seed 0.5
 #define amp_peak u_loud
 #define amp_rms u_loud
@@ -75,7 +79,7 @@ vec2 reflectUV(vec2 uv, float segments, vec2 cent, float aspect) {
 vec2 fractalFold(vec2 uv, float zoom, float t, vec2 cent, float aspect) {
     vec2 p = uv;
     for (int i = 0; i < 6; i++) {
-        p = abs((p - cent) * (zoom + 0.15 * sin(t * (0.35 + amp_low * 0.2) + float(i)))) - 0.5 + cent;
+        p = abs((p - cent) * (zoom + 0.15 * sin(t * (0.35 + u_abass * 0.2) + float(i)))) - 0.5 + cent;
         p = rotateUV(p, t * 0.12 + float(i) * 0.07, cent, aspect);
     }
     return p;
@@ -163,7 +167,7 @@ void main(void){
     vec2 normDir = radius > 0.0 ? offset / radius : vec2(0.0);
     vec2 distortedCoords = center + distortedRadius * normDir;
 
-    float spinSpeed = 0.6 + 1.8*(0.3 + 0.7*a);
+    float spinSpeed = 0.6 + 1.8*(0.3 + 0.7*u_aloud);
     float modulatedTime = pingPong(t * spinSpeed, 5.0);
     float angSpin = atan(distortedCoords.y - center.y, distortedCoords.x - center.x) + modulatedTime;
 
@@ -171,7 +175,7 @@ void main(void){
     rotatedTC.x = cos(angSpin) * (distortedCoords.x - center.x) - sin(angSpin) * (distortedCoords.y - center.y) + center.x;
     rotatedTC.y = sin(angSpin) * (distortedCoords.x - center.x) + cos(angSpin) * (distortedCoords.y - center.y) + center.y;
 
-    float warpAmp = 0.02 + 0.06*ua + 0.04*a;
+    float warpAmp = 0.02 + 0.10*u_aloud;
     vec2 uvWarp;
     uvWarp.x = pingPong(rotatedTC.x + t * 0.12 * (1.0 + warpAmp*5.0), 1.0);
     uvWarp.y = pingPong(rotatedTC.y + t * 0.12 * (1.0 + warpAmp*5.0), 1.0);
@@ -191,7 +195,7 @@ void main(void){
     vec2 tcB=uv+vec2(0.3*rB,rB);
 
     vec3 pats[4]=vec3[](vec3(1,0,1),vec3(0,1,0),vec3(1,0,0),vec3(0,0,1));
-    float pspd=4.0;
+    float pspd = 0.25;  // nota: было 4 — зеркало прыгало 4 раза в секунду
     int pidx=int(mod(floor(t*pspd+seed*4.0),4.0));
     vec3 mir=pats[pidx];
 
@@ -234,30 +238,30 @@ void main(void){
     vec2 uvN = tc * 2.0 - 1.0;
     float aspect = iResolution.x / iResolution.y;
     uvN.x *= aspect;
-    float r = pingPong(sin(length(uvN) * time_f), 5.0);
+    float r = pingPong(sin(length(uvN) * pingPong(time_f, 20.0)), 5.0);
     float radiusN = sqrt(aspect * aspect + 1.0) + 0.5;
     float glow = smoothstep(radiusN, radiusN - 0.25, r);
 
     vec2 ar = vec2(aspect, 1.0);
     vec3 baseCol = preBlendColor(uv);
-    float seg = 4.0 + (2.0 + amp_mid * 2.0) * sin(time_f * 0.33);
+    float seg = 4.0 + (2.0 + u_amid * 2.0) * sin(time_f * 0.33);
     vec2 kUV = reflectUV(uv, seg, m, aspect);
     kUV = diamondFold(kUV, m, aspect);
-    float foldZoom = 1.45 + (0.55 + amp_low * 0.4) * sin(time_f * 0.42);
+    float foldZoom = 1.45 + (0.55 + u_abass * 0.4) * sin(time_f * 0.42);
     kUV = fractalFold(kUV, foldZoom, time_f, m, aspect);
-    kUV = rotateUV(kUV, time_f * (0.23 + amp_low * 0.15), m, aspect);
+    kUV = rotateUV(kUV, time_f * (0.23 + u_abass * 0.15), m, aspect);
     kUV = diamondFold(kUV, m, aspect);
 
     vec2 p = (kUV - m) * ar;
     vec2 q = abs(p);
     if (q.y > q.x) q = q.yx;
 
-    float baseZ = 1.82 + 0.18 * pingPong(sin(time_f * 0.2) * (PI * time_f), 5.0);
-    float period = log(baseZ) * pingPong(time_f * PI, 5.0);
-    float tz = time_f * (0.65 + amp_low * 0.3);
+    float baseZ = 1.82 + 0.18 * pingPong(sin(time_f * 0.2) * (PI * pingPong(time_f, 20.0)), 5.0);
+    float period = log(baseZ) * (1.5 + pingPong(time_f * 0.6, 3.5));
+    float tz = time_f * (0.65 + u_abass * 0.3);
     float rD = diamondRadius(p) + 1e-6;
     float ang = atan(q.y, q.x) + tz * 0.35 + 0.35 * sin(rD * 18.0 + time_f * 0.6);
-    float k = fract((log(rD) - tz) / period);
+    float k = fract((log(rD) - pingPong(tz, 12.0)) / period);
     float rw = exp(k * period);
     vec2 pwrap = vec2(cos(ang), sin(ang)) * rw;
     vec2 u0 = fract(pwrap / ar + m);

@@ -25,14 +25,14 @@ Rectangle {
     component Pic: Item {
         id: pc
         property url source
-        Rectangle { anchors.fill: parent; radius: 6 * player.round; color: "#14ffffff" }
+        Rectangle { anchors.fill: parent; radius: 6 * player.roundCover; color: "#14ffffff" }
         Image { id: im; anchors.fill: parent; source: pc.source; visible: false; mipmap: true; asynchronous: true }
         ShaderEffect {
             anchors.fill: parent
             visible: im.status === Image.Ready
             fragmentShader: "shaders/corners.frag.qsb"
             property var source: im
-            property real radius: 6 * player.round
+            property real radius: 6 * player.roundCover
             property size res: Qt.size(width, height)
         }
     }
@@ -41,7 +41,7 @@ Rectangle {
 
     Rectangle {     // играет сейчас
         id: nowBox
-        x: 12; y: ttl.y + 42; width: parent.width - 24; height: 72; radius: 12 * player.round
+        x: 12; y: ttl.y + 42; width: parent.width - 24; height: 72; radius: 12 * player.roundCard
         color: Qt.alpha(qp.accent, 0.22)
         Pic { x: 10; anchors.verticalCenter: parent.verticalCenter; width: 52; height: 52; source: qp.now.thumb || "" }
         Column {
@@ -98,7 +98,7 @@ Rectangle {
             required property string artist
             required property string dur
             required property string thumb
-            width: ListView.view.width; height: qp.rowH; radius: 8 * player.round
+            width: ListView.view.width; height: qp.rowH; radius: 8 * player.roundCard
             opacity: list.from === index ? 0.4 : 1
             color: rh.hovered || list.from === index ? "#1cffffff" : "transparent"
             HoverHandler { id: rh }

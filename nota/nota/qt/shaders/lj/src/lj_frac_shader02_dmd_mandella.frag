@@ -12,16 +12,20 @@ layout(std140, binding = 0) uniform buf {
     float u_loud;
     float u_beat;
     vec2 u_res;
+    float u_abass;   // nota: средние за всё время — для скоростей (время × громкость дрожало)
+    float u_amid;
+    float u_atreb;
+    float u_aloud;
 };
 layout(binding = 1) uniform sampler2D u_src;
 vec2 tc;
 vec4 color;
 #define samp u_src
-#define time_f u_time
+#define time_f (u_time * 0.2)   // nota: без этого узор меняется каждый кадр — рябь
 #define iResolution u_res
 #define iMouse vec4(0.0)
-#define amp u_loud
-#define uamp u_loud
+#define amp u_aloud   // nota: геометрия — от средней громкости, иначе узор пересобирается каждый кадр
+#define uamp u_aloud   // nota: геометрия — от средней громкости, иначе узор пересобирается каждый кадр
 #define seed 0.5
 #define amp_peak u_loud
 #define amp_rms u_loud
@@ -72,7 +76,7 @@ vec2 reflectUV(vec2 uv, float segments, vec2 c, float aspect) {
 vec2 fractalFold(vec2 uv, float zoom, float t, vec2 c, float aspect) {
     vec2 p = uv;
     for (int i = 0; i < 6; i++) {
-        p = abs((p - c) * (zoom + 0.15 * sin(t * (0.35 + amp_low * 0.2) + float(i)))) - 0.5 + c;
+        p = abs((p - c) * (zoom + 0.15 * sin(t * (0.35 + u_abass * 0.2) + float(i)))) - 0.5 + c;
         p = rotateUV(p, t * 0.12 + float(i) * 0.07, c, aspect);
     }
     return p;
@@ -158,7 +162,7 @@ vec3 limitHighlights(vec3 c) {
 // Spiral / sector warp from the extra shader, amplitude–aware.
 vec2 spiralWarp(vec2 tcIn, float tBase, float a01, out float ringMirrorOut) {
     float loopDuration = 25.0;
-    float t = mod(tBase * (0.6 + 1.8 * a01), loopDuration);
+    float t = mod(tBase * (0.6 + 1.8 * clamp(u_aloud * 0.8, 0.0, 1.0)), loopDuration);
     vec2 aspect2 = vec2(iResolution.x / iResolution.y, 1.0);
 
     vec2 nc = (tcIn * 2.0 - 1.0) * aspect2;
@@ -166,7 +170,7 @@ vec2 spiralWarp(vec2 tcIn, float tBase, float a01, out float ringMirrorOut) {
     float d = length(nc);
     float a = atan(nc.y, nc.x);
 
-    float spiralSpeed = 5.0 * (0.7 + 1.5 * a01);
+    float spiralSpeed = 5.0 * (0.7 + 1.5 * clamp(u_aloud * 0.8, 0.0, 1.0));
     float inward = (t / loopDuration) * (0.5 + 0.5 * a01);
 
     a += (1.0 - smoothstep(0.0, 8.0, d)) * t * spiralSpeed;
@@ -205,13 +209,14 @@ void main(void) {
     float ua = clamp(uamp, 0.0, 1.0);
     float aMix = clamp(amp * 0.7 + uamp * 1.3, 0.0, 4.0);
     float a01 = clamp(aMix / 2.5, 0.0, 1.0);
+    float s01 = clamp(u_aloud * 0.8, 0.0, 1.0);   // nota: для скоростей — средняя громкость
 
     float aspect = iResolution.x / iResolution.y;
     vec2 ar = vec2(aspect, 1.0);
 
     float tBase = time_f;
-    float tSlow = tBase * mix(0.2, 0.9, a01);
-    float tFast = tBase * mix(0.7, 3.5, a01);
+    float tSlow = tBase * mix(0.2, 0.9, s01);
+    float tFast = tBase * mix(0.7, 3.5, s01);
 
     vec2 m = (iMouse.z > 0.5) ? (iMouse.xy / iResolution)
                               : fract(vec2(0.37 + 0.11 * sin(tSlow * 0.63 + seed),
@@ -223,7 +228,7 @@ void main(void) {
     float radius = length(tc0 - center);
 
     // Ripple + twist (driven by amplitude)
-    float rippleSpeed = 5.0 * (1.0 + 2.0 * a01);
+    float rippleSpeed = 5.0 * (1.0 + 2.0 * s01);
     float rippleAmplitude = 0.03 * (0.5 + 1.5 * a01);
     float rippleWavelength = 10.0;
     float twistStrength = 1.0 + 4.0 * a01;
@@ -250,14 +255,14 @@ void main(void) {
     // Glow radius based on spiral coordinates
     vec2 uvForGlow = spiralTC * 2.0 - 1.0;
     uvForGlow.x *= aspect;
-    float rGlow = pingPong(sin(length(uvForGlow) * tSlow), 5.0);
+    float rGlow = pingPong(sin(length(uvForGlow) * pingPong(tSlow, 20.0)), 5.0);
     float radiusMax = sqrt(aspect * aspect + 1.0) + 0.5;
     float glow = smoothstep(radiusMax, radiusMax - 0.25, rGlow);
     glow *= (0.8 + 0.4 * ringMirrorSpiral);
 
     // Use spiral output as main UV for chroma air + kaleido
     vec2 uv = spiralTC;
-    float speedScale = 1.0 + 2.0 * a01 + 3.0 * ua;
+    float speedScale = 1.0 + 2.0 * s01 + 3.0 * u_aloud;
 
     float speedR = 5.0 * speedScale;
     float speedG = 6.5 * speedScale;
@@ -281,7 +286,7 @@ void main(void) {
     vec2 tcB = uv + vec2(0.3 * rB, rB);
 
     vec3 pats[4] = vec3[](vec3(1,0,1), vec3(0,1,0), vec3(1,0,0), vec3(0,0,1));
-    float pspd = 4.0;
+    float pspd = 0.25;  // nota: было 4 — зеркало прыгало 4 раза в секунду
     int pidx = int(mod(floor(tBase * pspd + seed * 4.0), 4.0));
     vec3 mir = pats[pidx];
 
@@ -325,14 +330,14 @@ void main(void) {
     vec2 q = abs(p);
     if (q.y > q.x) q = q.yx;
 
-    float base = 1.82 + 0.18 * pingPong(sin(tSlow * 0.2) * (PI * tSlow), 5.0);
-    float period = log(base) * pingPong(tSlow * PI, 5.0);
+    float base = 1.82 + 0.18 * pingPong(sin(tSlow * 0.2) * (PI * pingPong(tSlow, 20.0)), 5.0);
+    float period = log(base) * (1.5 + pingPong(tSlow * 0.6, 3.5));
     float tz = tSlow * 0.65;
     float rD = diamondRadius(p) + 1e-6;
 
     float ang = atan(q.y, q.x) + tz * 0.35
               + 0.35 * sin(rD * 18.0 + tFast * 0.6);
-    float k = fract((log(rD) - tz) / period);
+    float k = fract((log(rD) - pingPong(tz, 12.0)) / period);
     float rw = exp(k * period);
     vec2 pwrap = vec2(cos(ang), sin(ang)) * rw;
 

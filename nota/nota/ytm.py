@@ -297,6 +297,12 @@ def _whose(vid: str) -> dict:
     return next((x for x in got if x.get("videoId") == vid), got[0] if got else {})
 
 
+def album_for(vid: str) -> YtTrack | None:
+    """Эта же песня, но с альбомом; у клипа альбома нет — None."""
+    x = _track(_whose(vid))
+    return x if x and x.vid == vid and x.album else None
+
+
 def link_of(t: YtTrack, what: str) -> str:
     """id альбома (what = album) или исполнителя (artist) этой песни; нет — ""."""
     have = t.album_id if what == "album" else t.artist_id
@@ -354,6 +360,53 @@ def _many(s) -> str:
     return dec(m[1]) + {"": "", "K": T(" тыс."), "M": T(" млн"), "B": T(" млрд")}[m[2]] if m else ""
 
 
+def _discs(xs, word) -> list[dict]:
+    """Карточки альбомов или синглов исполнителя."""
+    return [dict(kind="album", id=x["browseId"], title=x.get("title") or "", song=None, pic=sized(_pic(x), 320),
+                 sub=" · ".join(v for v in (word, str(x.get("year") or "")) if v))
+            for x in xs if str(x.get("browseId", "")).startswith("MPRE")]
+
+
+def _artist_discs(id: str) -> dict:
+    """«Все» на полке: все альбомы и синглы. pop и new — место в порядке YouTube по популярности и по дате."""
+    api = _api()
+    d = api.get_artist(id.removeprefix("discs:"))
+    cards = []
+    for key, word in (("albums", T("Альбом")), ("singles", T("Сингл"))):
+        more = d.get(key) or {}
+        got = {}
+        if more.get("browseId") and more.get("params"):
+            for order in ("Popularity", "Recency"):
+                try:
+                    got[order] = api.get_artist_albums(more["browseId"], more["params"], limit=None, order=order)
+                except Exception as e:  # noqa: BLE001 — у короткого списка кнопки порядка может не быть
+                    print("nota: порядок дисков:", order, str(e)[:200])
+        base = got.get("Popularity") or got.get("Recency")
+        if not base and more.get("browseId") and more.get("params"):
+            base = api.get_artist_albums(more["browseId"], more["params"], limit=None)
+        base = base or more.get("results") or []
+        new = {x.get("browseId"): n for n, x in enumerate(got.get("Recency") or base)}
+        years = {x.get("browseId"): str(x.get("year") or "") for x in base}
+        cards += [dict(c, single=key == "singles", year=int(y) if (y := years[c["id"]]).isdigit() else 0, pop=n, new=new.get(c["id"], len(new)))
+                  for n, c in enumerate(_discs(base, word))]
+    albums = sum(not x["single"] for x in cards)
+    count = [T("альбомов: {0}").format(albums)] if albums else []
+    count += [T("синглов: {0}").format(len(cards) - albums)] if len(cards) > albums else []
+    return dict(title=d.get("name") or "", sub="  ·  ".join(count), pic=_face(_pic(d), 544), tracks=[], all="", discs=cards,
+                shelves=[dict(title=T("Альбомы и синглы"), songs=False, full=True, items=cards)] if cards else [])
+
+
+def arrange(cards: list[dict], kind: str, sort: str) -> list[dict]:
+    """kind: all / album / single; sort: pop / date / name."""
+    rows = [x for x in cards if kind == "all" or x["single"] == (kind == "single")]
+    if sort == "name":
+        return sorted(rows, key=lambda x: x["title"].casefold())
+    if sort == "date":                  # один вид — как у YouTube; вперемешку — по году (внутри года порядок тот же)
+        both = len({x["single"] for x in rows}) > 1
+        return sorted(rows, key=lambda x: (-x["year"] if both else 0, x["single"], x["new"]))
+    return sorted(rows, key=lambda x: (x["single"], x["pop"]))
+
+
 def _artist(id: str) -> dict:
     """Страница исполнителя: {title, sub, pic, tracks, all, shelves} — полки того же вида, что на главной."""
     api = _api()
@@ -371,10 +424,8 @@ def _artist(id: str) -> dict:
         except Exception as e:  # noqa: BLE001
             print("nota: все альбомы:", str(e)[:200])
 
-    def discs(xs, word):
-        return [dict(kind="album", id=x["browseId"], title=x.get("title") or "", song=None, pic=sized(_pic(x), 320),
-                     sub=" · ".join(v for v in (word, str(x.get("year") or "")) if v))
-                for x in xs if str(x.get("browseId", "")).startswith("MPRE")]
+    def discs(xs, word):                          # more — куда ведёт «Все» на полке
+        return [dict(x, more="discs:" + id) for x in _discs(xs, word)]
     shelves = [
         dict(title=T("Популярные песни"), songs=True, items=[
             dict(kind="song", id=t.vid, title=t.title, sub=t.artist, pic=sized(t.cover, 320), song=t.dump()) for t in tracks]),
@@ -548,6 +599,8 @@ def songs_of(kind: str, id: str) -> dict:
     api = _api()
     if kind == "artist":
         return _artist(id)
+    if kind == "discs":
+        return _artist_discs(id)
     if kind == "found":                       # «Плейлисты» в поиске
         q = id.removeprefix("found:")
         rows = found_lists(q)

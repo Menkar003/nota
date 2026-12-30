@@ -23,7 +23,7 @@ from .kind import NAME
 
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / NAME / "lyrics"
 MISS_RETRY = 7 * 24 * 3600  # «не нашлось» переспрашиваем через неделю
-UA = "nota/0.4 (local terminal music player)"
+UA = "nota (music player)"
 
 _TIME = re.compile(r"\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,6})?)\]")      # длина ограничена: число из 400 цифр роняло разбор
 

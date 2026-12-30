@@ -1,7 +1,7 @@
 #!/bin/bash
 # Установщик ноты для Fedora, Ubuntu, Debian, Mint, Arch, Manjaro, openSUSE и похожих. На NixOS — см. README
 #   bash ustanovit.sh            поставить или обновить
-#   bash ustanovit.sh --files    то же, но сразу со своей музыкой с диска (потом это меняется во «Внешнем виде»)
+#   bash ustanovit.sh --files    то же, но сразу со своей музыкой с диска (потом это меняется в «Настройках»)
 #   bash ustanovit.sh --udalit   удалить (вход, настройки и кэш остаются, если не добавить --vsyo)
 set -euo pipefail
 export PYTHONSAFEPATH=1          # python не должен брать модули из папки, в которой его запустили: там может лежать чужой pip.py
@@ -9,7 +9,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # код один, имён два: nota-ytm — открывается с YouTube Music, nota — со своей музыкой. Папки и команды у них разные, могут стоять рядом
 FILES=; case "${1:-}" in files | --files) FILES=1; shift ;; esac
 [ "$(cat "$HERE/name.txt" 2>/dev/null)" != nota ] || FILES=1          # запущен из уже поставленной ноты
-if [ -z "$FILES" ]; then N=nota-ytm; CMD=nota-ytm; TITLE="nota YouTube"; else N=nota; CMD=nota-qt; TITLE=nota; fi
+if [ -z "$FILES" ]; then N=nota-ytm; CMD=nota-ytm; TITLE=nota; else N=nota; CMD=nota-qt; TITLE=nota; fi
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}; ROOT=$DATA/$N; APP=$ROOT/ustanovka; BIN=$HOME/.local/bin/$CMD
 DESK=$DATA/applications/$CMD.desktop; LINKS=$DATA/applications/$N-links.desktop; ICON=$DATA/icons/hicolor/scalable/apps/$N.svg
 L=${NOTA_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}}; case ${L:0:2} in ru | be | kk) L=ru ;; uk) L=uk ;; *) L=en ;; esac

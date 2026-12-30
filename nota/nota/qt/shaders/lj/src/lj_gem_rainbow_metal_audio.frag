@@ -12,6 +12,10 @@ layout(std140, binding = 0) uniform buf {
     float u_loud;
     float u_beat;
     vec2 u_res;
+    float u_abass;   // nota: средние за всё время — для скоростей (время × громкость дрожало)
+    float u_amid;
+    float u_atreb;
+    float u_aloud;
 };
 layout(binding = 1) uniform sampler2D u_src;
 vec2 tc;
@@ -41,7 +45,7 @@ void main(void) {
     uv.x *= iResolution.x / iResolution.y;
 
     // AUDIO: Peak transients shake the whole image
-    float shake = amp_peak * amp_peak * 0.035;
+    float shake = 0.0;   // nota: тряска на 113 рад/с — рябь
     uv += shake * vec2(sin(time_f * 113.7), cos(time_f * 97.3));
 
     // AUDIO: Bass breathes the zoom — image pulses in/out with the kick
@@ -53,17 +57,17 @@ void main(void) {
 
     // 2. The Zig-Zag Ripples (Complexity)
     // AUDIO: Mids slam the main ripple, highs add fast jitter, bass warps the base frequency
-    float rippleFreq = floor(10.0 + amp_low * 15.0 + 0.5);
+    float rippleFreq = 12.0;
     float ripple = sin(angle * rippleFreq + time_f + amp_mid * 4.0) * (0.06 + amp_mid * 0.25);
     ripple += sin(angle * 25.0 - time_f * 2.0 + amp_high * 8.0) * (0.03 + amp_high * 0.15);
     ripple += sin(angle * 50.0 + time_f * 5.0) * amp_peak * 0.12;
 
     // 3. Radial Wave Logic
     // AUDIO: Bass hammers waves outward, mids add secondary wave, peak adds shockwave
-    float waveSpeed = 4.0 + amp_rms * 8.0;
+    float waveSpeed = 4.0 + u_aloud * 8.0;
     float waveFreq = 20.0 + amp_mid * 20.0;
-    float wave = sin(r * waveFreq - time_f * waveSpeed - amp_low * 14.0 + ripple * 15.0);
-    wave += sin(r * 40.0 + time_f * 3.0 - amp_peak * 10.0) * amp_peak * 0.6;
+    float wave = sin(r * waveFreq - time_f * waveSpeed * 0.4 - amp_low * 3.0 + ripple * 15.0);
+    wave += sin(r * 40.0 + time_f * 3.0 - amp_peak * 3.0) * amp_peak * 0.6;
 
     // AUDIO: Mids distort UV coordinates — the geometry itself warps with the music
     vec2 warpOffset = vec2(

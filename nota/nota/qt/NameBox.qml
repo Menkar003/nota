@@ -10,7 +10,7 @@ Popup {
     anchors.centerIn: parent
     width: 400; padding: 22
     modal: true; focus: true
-    background: Rectangle { radius: 12 * player.round; color: Qt.tint("#141418", Qt.alpha(box.accent, 0.12)); border.color: "#30ffffff" }
+    background: Rectangle { radius: 12 * player.roundWin; color: Qt.tint("#141418", Qt.alpha(box.accent, 0.12)); border.color: "#30ffffff" }
     function ask(h) { heading = h; name.text = ""; open(); name.forceActiveFocus() }
     function done() { if (name.text.trim() === "") return; browser.makeList(name.text); close() }
     contentItem: Column {
@@ -22,7 +22,7 @@ Popup {
             width: parent.width; height: 40; leftPadding: 12; maximumLength: 140
             placeholderText: qsTr("Как назвать?"); placeholderTextColor: "#8a8aa0"; color: "#ececf4"
             font.family: box.fontName; font.pixelSize: 15
-            background: Rectangle { radius: 10 * player.round; color: "#18ffffff"; border.color: name.activeFocus ? box.accent : "#20ffffff" }
+            background: Rectangle { radius: 10 * player.roundCard; color: "#18ffffff"; border.color: name.activeFocus ? box.accent : "#20ffffff" }
             Keys.onReturnPressed: box.done()
             Keys.onEnterPressed: box.done()
         }

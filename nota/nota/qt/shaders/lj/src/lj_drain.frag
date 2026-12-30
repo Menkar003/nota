@@ -12,6 +12,10 @@ layout(std140, binding = 0) uniform buf {
     float u_loud;
     float u_beat;
     vec2 u_res;
+    float u_abass;   // nota: средние за всё время — для скоростей (время × громкость дрожало)
+    float u_amid;
+    float u_atreb;
+    float u_aloud;
 };
 layout(binding = 1) uniform sampler2D u_src;
 vec2 tc;
@@ -32,7 +36,7 @@ void main(void) {
     vec2 normCoord = (tc * 2.0 - 1.0) * vec2(iResolution.x / iResolution.y, 1.0);
     float dist = length(normCoord);
     float angle = atan(normCoord.y, normCoord.x);
-    float spiralSpeed = 2.0 + amp_low * 4.0;
+    float spiralSpeed = 2.0 + u_abass * 4.0;
     float inwardSpeed = 0.5;
     float drainRadius = 8.0;
     
