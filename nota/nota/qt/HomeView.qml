@@ -38,6 +38,21 @@ ListView {
         function onLeaving() { if (home.visible) browser.keepSpot(home.contentY - home.originY) }
         function onSpot(y) { home.toSpot(y); Qt.callLater(home.toSpot, y) }
     }
+    // Постояли на месте — ссылки на песни, что видны, взять заранее: нажмёшь, и звук сразу
+    Timer { id: near; interval: 900
+        onTriggered: {
+            if (!home.visible) return
+            var got = []
+            for (var i = 0; i < home.count; i++) {
+                var s = home.itemAtIndex(i)
+                if (s && s.songs && s.y + s.height - 60 > home.contentY && s.y + 100 < home.contentY + home.height) got.push([s.index, s.firstSeen(), s.seen()])
+            }
+            browser.nearHome(got)
+        } }
+    onContentYChanged: near.restart()
+    onContentHeightChanged: near.restart()
+    onVisibleChanged: if (visible) near.restart()
+    Connections { target: home.model; function onDataChanged() { near.restart() } function onModelReset() { near.restart() } }
     function toSpot(y) { forceLayout(); contentY = originY + y; forceLayout(); contentY = originY + Math.max(0, Math.min(y, contentHeight - height)) }
     clip: true
     opacity: browser.moodBusy && !artistPage ? 0.45 : 1
@@ -175,6 +190,9 @@ ListView {
         // на странице всех дисков исполнителя — без предела: ради всех туда и пришли
         readonly property int cap: home.artistPage && browser.pageId.startsWith("discs:") ? 100000 : 60          // сразу строить сотни карточек — рывок
         readonly property bool list: songs && home.artistPage       // песни исполнителя — списком, как в альбоме
+        function firstSeen() { return row.line ? Math.round(row.pos / row.step) * row.lines : 0 }
+        function seen() { return row.line ? Math.max(1, Math.round(row.viewAt(home.width) / row.step)) * row.lines : 10 }
+        Connections { target: row; enabled: shelf.songs; function onPosChanged() { near.restart() } }
         width: home.width
         height: 46 + row.height + 28
         Text { textFormat: Text.PlainText;
@@ -324,7 +342,8 @@ ListView {
                     onShuffle: browser.shuffleHome(shelf.index, cell.index)
                 }
                 Text { textFormat: Text.PlainText; visible: shelf.list; width: 40; height: parent.height; horizontalAlignment: Text.AlignRight; verticalAlignment: Text.AlignVCenter
-                    text: cell.cur ? (player.paused ? "❚❚" : "♪") : cell.index + 1; color: cell.cur ? home.accent : "#6a6a80"; font.pixelSize: 13 }
+                    text: cell.cur ? (player.paused ? "" : "♪") : cell.index + 1; color: cell.cur ? home.accent : "#6a6a80"; font.pixelSize: 13
+                    PauseMark { visible: shelf.list && cell.cur && player.paused; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; color: home.accent } }
                 Text { id: albT; visible: shelf.list; 
                     transform: Translate { x: (home.width - shelf.calmW) * 0.57 }
                     x: 118 + (parent.width - 208) * 0.57; width: (parent.width - 208) * 0.43 - (cellHover.hovered ? 62 : 0); height: parent.height; verticalAlignment: Text.AlignVCenter
@@ -359,8 +378,8 @@ ListView {
                         // на плитке не видно, песня это или альбом: у альбомов слово уже есть, у песни пишем сами
                         text: (!shelf.songs && cell.modelData.kind === "song" ? qsTr("Трек") + (cell.modelData.sub ? " · " : "") : "") + cell.modelData.sub
                         color: sm.containsMouse ? "#ffffff" : "#9a9aac"; font.underline: sm.containsMouse; font.family: home.fontName; font.pixelSize: 12
-                        MouseArea { id: sm; width: Math.min(parent.width, parent.implicitWidth); height: parent.height      // у песни имя — ссылка
-                            enabled: cell.modelData.kind === "song"; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        MouseArea { id: sm; width: Math.min(parent.width, parent.implicitWidth); height: parent.height      // у песни и альбома имя — ссылка
+                            enabled: cell.modelData.kind === "song" || (cell.modelData.kind === "album" && !!cell.modelData.who_id); hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: browser.act("home:" + shelf.index, cell.index, "artist") } }
                 }
             }

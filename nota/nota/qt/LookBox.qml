@@ -13,16 +13,17 @@ FocusScope {
     readonly property var look: player.look
     property bool parts: false                       // раскрыто «По частям»
     readonly property bool custom: look.cor_cover >= 0 || look.cor_btn >= 0 || look.cor_card >= 0 || look.cor_win >= 0
+    property bool effects: false                     // поверх открыт выбор эффектов визуализатора
     signal closed
     signal keyPressed(var e)
     function open() { before = player.look; parts = custom; samples = browser.samples(); browser.askLinks(); player.loadIcons(); shown = true; pull(); flick.contentY = 0; forceActiveFocus() }
-    function close() { if (!shown) return; shown = false; closed() }
+    function close() { if (!shown) return; shown = false; effects = false; closed() }
     visible: opacity > 0
     enabled: shown
     opacity: shown ? 1 : 0
     Behavior on opacity { NumberAnimation { duration: 180 } }
     Keys.onPressed: function (e) {
-        if (e.key === Qt.Key_Escape || e.key === Qt.Key_Backspace) { box.close(); e.accepted = true }
+        if (e.key === Qt.Key_Escape || e.key === Qt.Key_Backspace) { if (box.effects) box.effects = false; else box.close(); e.accepted = true }
         else box.keyPressed(e)
     }
 
@@ -429,6 +430,36 @@ FocusScope {
                         Label { anchors.fill: parent; text: gcard.modelData[0]; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter } } }
             }
 
+            Title { text: qsTr("Визуализатор") }
+            Rectangle {                              // сами эффекты — отдельным листом: полсотни картинок здесь растянули бы настройки
+                objectName: "lookFxBtn"
+                readonly property int off: player.vizEffects.filter((v) => v.off).length
+                width: Math.min(col.width, fl.implicitWidth + 48); height: 36; radius: 18 * player.roundBtn
+                color: fa.containsMouse ? "#30ffffff" : "#18ffffff"
+                Label { id: fl; x: 16; width: parent.width - 48; anchors.verticalCenter: parent.verticalCenter; font.weight: Font.DemiBold
+                    text: parent.off ? qsTr("Какие эффекты показывать: выключено %1").arg(parent.off) : qsTr("Какие эффекты показывать: все") }
+                Label { x: parent.width - 22; anchors.verticalCenter: parent.verticalCenter; text: "›"; font.pixelSize: 18 }
+                MouseArea { id: fa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: box.effects = true }
+            }
+
+            Title { visible: player.canBetter; text: qsTr("Время слов") }
+            Column {                                 // выбирать есть из чего, только если на компьютере стоит модель
+                visible: player.canBetter
+                width: parent.width; spacing: parent.spacing
+                Row {
+                    spacing: 10
+                    Card { objectName: "wordsUsual"; width: (col.width - 10) / 2; height: 46; on: !player.better; onClicked: player.setBetter(false)
+                        Label { anchors.fill: parent; text: qsTr("Как обычно"); verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter } }
+                    Card { objectName: "wordsBetter"; width: (col.width - 10) / 2; height: 46; on: player.better; onClicked: player.setBetter(true)
+                        Label { anchors.fill: parent; text: qsTr("Точнее"); verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter } }
+                }
+                Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("«Точнее» — слова ищет другая модель: она чаще попадает точно в голос. Работает для твоих файлов и для песен с YouTube, если времени слов ещё нет в открытых базах.") }
+                Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Нагрузка: каждая песня считается один раз, 10–15 секунд, из них видеокарта занята полностью около 5. На это время нужно 2,3 ГБ видеопамяти и до 4 ГБ обычной. Это не больше, чем в режиме «Как обычно». Пока открыта игра, ничего не считается.") }
+                Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Слова загораются по буквам, вслед за голосом. Время каждого слова нота берёт из открытых баз Better Lyrics и LRCMux: им уходят только название песни, исполнитель, альбом и длина.") }
+                Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Если в базах песни нет, а она лежит на компьютере, нота сама находит слова в голосе — на видеокарте, около 15 секунд.") }
+                Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Если времени слов нет нигде, буквы идут примерно, по длине строки. По буквам или целой строкой — переключает клавиша K в zen.") }
+            }
+
             Title { text: qsTr("Значок") }
             Grid {
                 id: iconGrid
@@ -493,7 +524,7 @@ FocusScope {
                 Repeater { model: [["auto", qsTr("Качество по интернету")], ["thrifty", qsTr("Экономно")], ["off", qsTr("Без клипов")]]
                     Card { id: vcard; required property var modelData; objectName: "clips-" + modelData[0]; width: (col.width - 20) / 3; height: 46
                         on: player.clip.how === modelData[0]; onClicked: player.clip.setHow(modelData[0])
-                        Label { anchors.fill: parent; text: vcard.modelData[1]; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9 } } }
+                        Label { anchors.fill: parent; anchors.margins: 4; text: vcard.modelData[1]; wrapMode: Text.WordWrap; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter; fontSizeMode: Text.Fit; minimumPixelSize: 9 } } }
             }
             Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Клипы на компьютер не сохраняются.") }
 
@@ -507,7 +538,7 @@ FocusScope {
             }
             Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Табы откроются в браузере: у песни — по правой кнопке мыши, у исполнителя — кнопкой на его странице.") }
 
-            Title { visible: browser.canLinks; text: qsTr("Ссылки YouTube Music из Telegram и других программ") }
+            Title { visible: browser.canLinks; width: parent.width; wrapMode: Text.Wrap; text: qsTr("Ссылки YouTube Music из Telegram и других программ") }
             Row {
                 visible: browser.canLinks
                 spacing: 10
@@ -532,10 +563,16 @@ FocusScope {
 
         Note { text: qsTr("Пример: библиотека") }
         Rectangle {                                  // маленькая нота
-            id: mini
+            id: mini; objectName: "lookMini"
             width: parent.width; height: Math.max(150, Math.min(demo.room, 290))
             radius: 15 * player.roundWin; color: player.bg; border.color: "#30ffffff"; clip: true
-            Image { anchors.fill: parent; anchors.margins: 1; source: player.backUrl; opacity: box.look.back }
+            Image { anchors.fill: parent; anchors.margins: 1; source: player.backUrl; opacity: box.look.back
+                layer.enabled: mini.radius > 1; layer.effect: ShaderEffect {      // clip углы не скругляет
+                    fragmentShader: "shaders/corners.frag.qsb"
+                    property var source
+                    property real radius: mini.radius - 1
+                    property size res: Qt.size(width, height)
+                } }
             Rectangle { id: ms; x: 1; y: 1; width: 92; height: parent.height - 47; topLeftRadius: 15 * player.roundWin; color: Qt.rgba(0, 0, 0, box.look.side)
                 Column { x: 8; y: 12; spacing: 8
                     Rectangle { width: 76; height: 18; radius: 5 * player.roundCard; color: Qt.alpha(box.accent, 0.25); border.color: Qt.alpha(box.accent, 0.7) }
@@ -593,6 +630,79 @@ FocusScope {
                         font.pixelSize: (index === 1 ? 24 : 14) * box.look.wsize
                         color: index === 1 ? "#f4f1ea" : index === 0 ? "#5d5a66" : "#9a96a6" }
                 }
+            }
+        }
+    }
+
+    // ---------- какие эффекты показывать ----------
+    Rectangle {
+        id: fx
+        objectName: "lookFx"
+        property bool over: false                    // вкладка: сами эффекты / узоры поверх них
+        readonly property var list: player.vizEffects.filter((v) => v.over === over)
+        readonly property int off: list.filter((v) => v.off).length
+        anchors.fill: parent
+        color: Qt.tint(Qt.rgba(player.bg.r, player.bg.g, player.bg.b, 1), "#0affffff")
+        visible: opacity > 0; enabled: box.effects
+        opacity: box.effects ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 180 } }
+        onEnabledChanged: if (enabled) grid.contentY = 0
+        onOverChanged: grid.contentY = 0
+        MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onWheel: (w) => w.accepted = true; onPressed: box.forceActiveFocus() }
+        Item {
+            id: fxTop
+            x: 28; y: 10; width: parent.width - 56; height: 44
+            Label { text: qsTr("Эффекты визуализатора"); font.pixelSize: 24; font.bold: true; anchors.verticalCenter: parent.verticalCenter; width: Math.max(0, parent.width - fxBack.width - 12); fontSizeMode: Text.HorizontalFit; minimumPixelSize: 15 }
+            Btn { id: fxBack; objectName: "fxBack"; label: qsTr("Назад"); anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; onClicked: box.effects = false }
+        }
+        Flow {
+            id: fxTabs
+            x: 28; anchors.top: fxTop.bottom; anchors.topMargin: 6; width: parent.width - 56; spacing: 8
+            Repeater {
+                model: [[qsTr("Эффекты"), false], [qsTr("Узоры поверх"), true]]
+                Btn { required property var modelData; required property int index
+                    objectName: "fxTab" + index; label: modelData[0]; border.width: fx.over === modelData[1] ? 2 : 0; border.color: box.accent; onClicked: fx.over = modelData[1] }
+            }
+            Btn { objectName: "fxAll"; label: qsTr("Включить все"); visible: fx.off > 0; onClicked: player.vizAllOn(fx.over) }
+        }
+        Note { id: fxNote; x: 28; anchors.top: fxTabs.bottom; anchors.topMargin: 10; width: parent.width - 56; wrapMode: Text.WordWrap
+            text: fx.over ? qsTr("Узор иногда ложится поверх эффекта. Щёлкни по тому, который не нравится, — больше не появится.") : qsTr("Щёлкни по эффекту, который не нравится, — больше не появится. Ещё щелчок — вернётся.") }
+        GridView {
+            id: grid
+            objectName: "fxGrid"
+            x: 28; anchors.top: fxNote.bottom; anchors.topMargin: 12; anchors.bottom: parent.bottom
+            width: parent.width - 28 - 12
+            readonly property int cols: Math.max(2, Math.floor(width / 178))
+            cellWidth: Math.floor((width - 16) / cols); cellHeight: Math.round((cellWidth - 10) * 0.625) + 40
+            clip: true; boundsBehavior: Flickable.StopAtBounds
+            model: fx.list.length                    // число, а не список: щелчок не пересоздаёт плитки и не сбивает прокрутку
+            ScrollBar.vertical: ScrollBar { policy: grid.contentHeight > grid.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+            delegate: Item {
+                id: tile
+                required property int index
+                readonly property var v: fx.list[index] || ({ file: "", name: "", pic: "", off: false })
+                objectName: "fxTile" + index
+                width: grid.cellWidth; height: grid.cellHeight
+                Rectangle {
+                    id: shot
+                    width: parent.width - 10; height: Math.round(width * 0.625); radius: 10 * player.roundCard; color: "#000000"
+                    Image { anchors.fill: parent; source: tile.v.pic; asynchronous: true; smooth: true; mipmap: true
+                        opacity: tile.v.off ? 0.22 : 1
+                        Behavior on opacity { NumberAnimation { duration: 160 } }
+                        layer.enabled: shot.radius > 0; layer.effect: ShaderEffect {
+                            fragmentShader: "shaders/corners.frag.qsb"
+                            property var source
+                            property real radius: shot.radius
+                            property size res: Qt.size(width, height)
+                        } }
+                    Rectangle {                      // перечёркнуто
+                        visible: tile.v.off; anchors.centerIn: parent; width: 40; height: 40; radius: 20; color: "transparent"; border.width: 3; border.color: "#e0ffffff"
+                        Rectangle { anchors.centerIn: parent; width: 36; height: 3; color: "#e0ffffff"; rotation: 45 }
+                    }
+                    Rectangle { anchors.fill: parent; radius: shot.radius; color: "transparent"; border.width: ta.containsMouse ? 2 : 1; border.color: ta.containsMouse ? box.accent : "#18ffffff" }
+                }
+                Label { anchors.top: shot.bottom; anchors.topMargin: 6; x: 4; width: shot.width - 8; text: tile.v.name; font.pixelSize: 13; color: tile.v.off ? "#80808f" : "#ececf4"; font.strikeout: tile.v.off }
+                MouseArea { id: ta; anchors.fill: shot; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { box.forceActiveFocus(); player.vizToggle(tile.v.file) } }
             }
         }
     }

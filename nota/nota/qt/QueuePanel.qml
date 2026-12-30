@@ -11,6 +11,8 @@ Rectangle {
     readonly property var now: browser.queueNow
     readonly property string fontName: player.look.font
     readonly property int rowH: 52
+    signal gone                       // ушли на страницу исполнителя
+    function openWho(what, row) { gone(); browser.act(what, row, "artist"); player.setPage("library") }
     // Закрытую очередь при смене песни не перестраивать (рывок), но спустя миг тихо подготовить — чтобы открывалась без заминки
     property bool warm: false
     onVisibleChanged: warm = true
@@ -47,10 +49,13 @@ Rectangle {
         Column {
             x: 74; width: parent.width - 110; anchors.verticalCenter: parent.verticalCenter; spacing: 1
             Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: qp.now.title || ""; color: "#ffffff"; font.family: qp.fontName; font.pixelSize: 15; font.weight: Font.Bold }
-            Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: qp.now.artist || ""; color: "#c4c4d2"; font.family: qp.fontName; font.pixelSize: 13 }
+            Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: qp.now.artist || ""; objectName: "queueNowWho"; color: nwm.containsMouse ? "#ffffff" : "#c4c4d2"; font.underline: nwm.containsMouse; font.family: qp.fontName; font.pixelSize: 13
+                MouseArea { id: nwm; width: Math.min(parent.width, parent.implicitWidth); height: parent.height; enabled: parent.text !== ""
+                    hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: qp.openWho("now", 0) } }
         }
         Text { textFormat: Text.PlainText; anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
-            text: player.paused ? "❚❚" : "♪"; color: Qt.lighter(qp.accent, 1.5); font.pixelSize: player.paused ? 11 : 16 }
+            visible: !player.paused; text: "♪"; color: Qt.lighter(qp.accent, 1.5); font.pixelSize: 16 }
+        PauseMark { visible: player.paused; anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter; color: Qt.lighter(qp.accent, 1.5) }
     }
 
     ListView {
@@ -110,7 +115,9 @@ Rectangle {
                 x: rh.hovered ? 82 : 58; width: parent.width - x - 56; anchors.verticalCenter: parent.verticalCenter
                 Behavior on x { NumberAnimation { duration: 110 } }
                 Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: row.title; color: "#ececf4"; font.family: qp.fontName; font.pixelSize: 14 }
-                Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: row.artist; color: "#8a8aa0"; font.family: qp.fontName; font.pixelSize: 12 }
+                Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: row.artist; objectName: "queueWho"; color: rwm.containsMouse ? "#ffffff" : "#8a8aa0"; font.underline: rwm.containsMouse; font.family: qp.fontName; font.pixelSize: 12
+                MouseArea { id: rwm; width: Math.min(parent.width, parent.implicitWidth); height: parent.height; enabled: parent.text !== ""
+                    hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: qp.openWho("queue", row.index) } }
             }
             Text { textFormat: Text.PlainText; visible: !rh.hovered; anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
                 text: row.dur; color: "#8a8aa0"; font.pixelSize: 12 }

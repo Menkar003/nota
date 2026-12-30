@@ -155,6 +155,7 @@ WAYS = {                           # на какой секунде какой �
 }
 _free: dict = {}                   # (вид, вход) → свободные сеансы yt-dlp
 _links: dict = {}                  # ссылки про запас: видео → Link
+LIFE = 1800                        # сколько секунд такая ссылка годится (сама она живёт часов шесть; закроют — возьмём новую)
 _guard = threading.Lock()
 _answer = 0.0                      # за сколько секунд пришла прошлая ссылка
 _speed = 0.0                       # сколько байт в секунду шло в последнее время
@@ -207,7 +208,7 @@ def _ask(vid, kind, key=0, cookie=""):
     if kind == "plain":
         with _guard:
             link = _links.pop(vid, None)
-        if link and time.monotonic() - link.born < 300 and link.done.wait(12) and link.info:
+        if link and time.monotonic() - link.born < LIFE and link.done.wait(12) and link.info:
             return link.ydl, link.info
     ydl = _take(kind, key, cookie)
     try:
@@ -217,19 +218,43 @@ def _ask(vid, kind, key=0, cookie=""):
         raise
 
 
+def _opens(ydl, info) -> bool:
+    """Пускает ли ссылка. Каждая третья бывает закрыта (403), и узнать это лучше до нажатия: новая — это ещё 0,8–2,4 с тишины."""
+    from yt_dlp.networking import Request
+    from yt_dlp.networking.exceptions import HTTPError, TransportError
+    time.sleep(max(0.0, min(10.0, float(info.get("available_at") or 0) - time.time())))
+    try:
+        with ydl.urlopen(Request(info["url"], headers={**(info.get("http_headers") or {}), "Range": f"bytes=0-{CHUNK - 1}"})) as r:
+            r.read(1024)
+        return True
+    except HTTPError:
+        return False
+    except TransportError:                           # сеть моргнула — ссылка ни при чём
+        return True
+
+
 def _ready_link(vid):
     """Взять ссылку заранее; качать — только если песню нажмут."""
     with _guard:
         now = time.monotonic()
-        for v in [v for v, x in _links.items() if x.done.is_set() and now - x.born > 300]:
+        for v in [v for v, x in _links.items() if x.done.is_set() and now - x.born > LIFE]:
             del _links[v]
-        if vid in _links or len(_links) > 30:
+        if vid in _links:
             return
+        if len(_links) > 30:                         # самую старую — забыть
+            if not (old := next((v for v, x in _links.items() if x.done.is_set()), None)):
+                return
+            del _links[old]
         link = _links[vid] = Link()
     try:
-        ydl = _take("plain")
-        link.info = ydl.extract_info("https://music.youtube.com/watch?v=" + vid, download=False)
-        link.ydl = ydl
+        for _ in range(3):
+            ydl = _take("plain")
+            info = ydl.extract_info("https://music.youtube.com/watch?v=" + vid, download=False)
+            if _opens(ydl, info):
+                link.ydl, link.info = ydl, info
+                break
+        else:
+            raise Failed("ссылка закрыта")
     except Exception:  # noqa: BLE001                # нажмут — попробует обычным путём
         with _guard:
             _links.pop(vid, None)

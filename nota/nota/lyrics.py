@@ -24,6 +24,7 @@ from .kind import NAME
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / NAME / "lyrics"
 MISS_RETRY = 7 * 24 * 3600  # «не нашлось» переспрашиваем через неделю
 UA = "nota (music player)"
+better = False              # «Время слов: точнее» — разбор w2v-bert, где он есть, главнее обычного
 
 _TIME = re.compile(r"\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,6})?)\]")      # длина ограничена: число из 400 цифр роняло разбор
 
@@ -37,6 +38,7 @@ class Lyrics:
     chars: list | None = None   # время каждой буквы (сотые секунды) по строкам lines; [] — у строки нет
     tag: str = ""               # чем поставлено время: manual / ok / keep / shift / low (nota/align.py), words (nota/words.py)
     asking: bool = False        # время слов ещё спрашивают у сайта
+    rough: bool = False         # «Точнее» включено, а эту песню w2v-bert ещё не слушал
 
     def index_at(self, pos: float) -> int:
         """Номер текущей строки синхронного текста."""
@@ -242,6 +244,25 @@ def _words(t: str) -> set:
     return {w for w in re.findall(r"\w+", (t or "").casefold()) if len(w) > 2}
 
 
+def _alien(first: dict, res: list, title: str, duration: float) -> dict | None:
+    """На lrclib под названием бывает текст другой песни. Признак: названия в тексте нет, а в другой записи
+    с тем же названием и длиной оно звучит не раз, и слова там совсем другие. Тогда верна та, другая."""
+    want = _norm(title)
+    text = lambda r: r.get("plainLyrics") or _TIME.sub("", r.get("syncedLyrics") or "")
+    if len(want) < 4 or not duration or not text(first) or want in _norm_text(text(first)):
+        return None
+    a = _words(text(first))
+    ok = [r for r in res if _norm(r.get("trackName", "")) == want and abs((r.get("duration") or 0) - duration) < 4
+          and _norm_text(text(r)).count(want) >= 2
+          and len(a & _words(text(r))) < 0.3 * max(min(len(a), len(_words(text(r)))), 1)]
+    ok.sort(key=lambda r: (not r.get("syncedLyrics"), abs((r.get("duration") or 0) - duration)))
+    return ok[0] if ok else None
+
+
+def _norm_text(t: str) -> str:
+    return re.sub(r"[^\w]+", "", t.casefold().replace("ё", "е"))
+
+
 def _netease(artist: str, title: str, duration: float, plain: str | None):
     """music.163.com — запасная база. Берём, только если совпали название, исполнитель, длина (±4 с) и,
     когда текст уже есть, сами слова. Отвечает в том же виде, что lrclib."""
@@ -292,7 +313,8 @@ def fetch(path: str, artist: str, title: str, album: str, duration: float) -> Ly
                 raise
         # точный запрос часто отдаёт запись без времени, хотя рядом есть такая же со временем → ищем дальше
         first = found if found and (found.get("syncedLyrics") or found.get("plainLyrics") or found.get("instrumental")) else None
-        if not first or not (first.get("syncedLyrics") or first.get("instrumental")):
+        named = bool(first) and _norm(title) in _norm_text(first.get("plainLyrics") or first.get("syncedLyrics") or "")
+        if not first or not (first.get("instrumental") or first.get("syncedLyrics") and named):
             res = _get("https://lrclib.net/api/search?" + urllib.parse.urlencode(
                 {"artist_name": artist, "track_name": title}))
             # ближайший по длине, синхронные — в приоритете
@@ -300,7 +322,12 @@ def fetch(path: str, artist: str, title: str, album: str, duration: float) -> Ly
             if duration:
                 res = [r for r in res if abs((r.get("duration") or 0) - duration) < 8] or []
             res.sort(key=lambda r: (not r.get("syncedLyrics"), abs((r.get("duration") or 0) - duration)))
-            if first:       # текст уже есть: берём другую запись, только если она со временем и слова те же
+            alien = _alien(first, res, title, duration) if first else None
+            if alien:
+                res = [alien]
+            elif first and first.get("syncedLyrics"):
+                res = []
+            elif first:     # текст уже есть: берём другую запись, только если она со временем и слова те же
                 a = _words(first["plainLyrics"])
                 res = [r for r in res if r.get("syncedLyrics")
                        and len(a & _words(_TIME.sub("", r["syncedLyrics"]))) >= 0.6 * max(len(a), 1)]
@@ -363,7 +390,11 @@ def find(path: str, artist: str, title: str, album: str, duration: float, online
     raw = find_yt if path.startswith("yt:") else find_raw
     ly = raw(path, artist, title, album, duration, online)
     got = with_align(path, ly)
-    return got if got and got.tag not in ("", "low") else with_words(path, ly, duration) or got
+    out = got if got and got.tag not in ("", "low") else with_words(path, ly, duration) or got
+    if better and out and out.tag in ("", "low", "ok", "keep", "shift") and out.lines:
+        from . import align
+        out.rough = not align.load(path, *body(ly), better=True)
+    return out
 
 
 def with_words(path: str, ly: Lyrics | None, duration: float) -> Lyrics | None:
@@ -423,7 +454,9 @@ def with_align(path: str, ly: Lyrics | None) -> Lyrics | None:
         return ly
     from . import align, manual
     texts, ref = body(ly)
-    d = align.load(path, texts, ref)
+    d = align.load(path, texts, ref, better=True) if better else None
+    if not d or d["verdict"] == "low":
+        d = align.load(path, texts, ref)
     good = d if d and d["verdict"] != "low" else None
     hand = manual.load(path, texts)
     if hand:        # отмечено руками — главнее всего; буквы берём, где разбор рядом

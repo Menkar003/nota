@@ -50,6 +50,7 @@ SCENE_NAMES = {"fire": T("огонь"), "winter": T("зимний лес"), "amb
 VIEW_NAMES = {"scene": T("фон по жанру"), "spectrum": T("спектр"), "viz": T("визуализатор (V — следующий эффект)"),
               "wave": T("обложка и волна (V — другая)"), "off": T("ничего")}
 PREFETCH = 2
+TOCHNEE = Path(__file__).resolve().parents[2] / "tools" / "tochnee.sh"  # время слов точнее (w2v-bert), есть только с моделью
 LYRSYNC = Path(__file__).resolve().parents[2] / "tools" / "align.sh"   # время строк для текста без таймингов
 TAP_LAG = 0.12   # палец отстаёт от уха
 LEAD = 0.35   # строка начинает въезжать раньше: анимация ~0,4 с кончается как раз к голосу
@@ -319,6 +320,7 @@ class Player(QObject):
         except (TypeError, ValueError):
             self._spinMode = 0
         self._discZen = bool(self.cfg.get("qt_disc_zen", False))  # обычный zen: диск вместо обложки (тоже R)
+        lyr.better = self.canBetter and self.cfg.get("words_better") is True
         self._letters = bool(self.cfg.get("lyr_letters", True))   # подсветка: буквы (True) или вся строка (K)
         self._tap = False              # разметка руками (T): пробел на начале каждой строки
         self._tapTimes = []
@@ -346,6 +348,9 @@ class Player(QObject):
         self._hoverT = QTimer(self, singleShot=True, interval=80)      # задержались мышью на песне — взять ссылку заранее
         self._hoverT.timeout.connect(self._hovered)
         self._hoverI, self._hoverLast = "", 0.0
+        self._aheadT = QTimer(self, singleShot=True, interval=900)      # песни на экране — ссылки по одной, не спеша
+        self._aheadT.timeout.connect(self._ahead_one)
+        self._aheadQ, self._aheadWas = [], {}
         self.analyzer.on_done = lambda uid: self._instrDone.emit(uid)
         self.scene_item = None
         self.spec_item = None
@@ -362,6 +367,8 @@ class Player(QObject):
         # визуализатор = основа (свой эффект или обложка) + иногда фильтр поверх (эффект из коллекции)
         self._vizBase, self._vizFilt = 0, -1
         self._vizPrev = (0, -1)
+        self._vizOff = {str(x) for x in self.cfg.get("viz_off") or []}      # эффекты, которые не показывать: имена файлов
+        if self.VIZ_BASE[0]["file"] in self._vizOff: self._vizBase = self._viz_pick(self.VIZ_BASE, 0)
         self._vizFull = bool(self.cfg.get("qt_viz_full", False))   # только визуализатор: обложка и текст спрятаны
         self._vizLast = time.monotonic()
 
@@ -781,6 +788,25 @@ class Player(QObject):
             self._hoverLast = now
             self.fetch.look(vid)
 
+    def ahead(self, vids):
+        """Песни на экране: ссылки про запас. Немного — YouTube не любит, когда спрашивают лавиной."""
+        self._aheadQ = [v for v in dict.fromkeys(vids) if v][:8]
+        if self._aheadQ:
+            self._aheadT.start()
+
+    def _ahead_one(self):
+        now = time.monotonic()
+        self._aheadWas = {v: t for v, t in self._aheadWas.items() if now - t < 1500}
+        while self._aheadQ and (self._aheadQ[0] in self._aheadWas or self.fetch.have(self._aheadQ[0])):
+            self._aheadQ.pop(0)
+        if not self._aheadQ or self.fetch.slow or sum(now - t < 600 for t in self._aheadWas.values()) >= 30:
+            return
+        if self._pressed is None and not self._waiting:            # нажатую песню не задерживать
+            vid = self._aheadQ.pop(0)
+            self._aheadWas[vid] = now
+            self.fetch.look(vid)
+        self._aheadT.start()
+
     def _on_began(self, vid, d):
         """Песню ещё качают, а играть уже можно."""
         if self._waiting and self._waiting[0] == vid:
@@ -789,7 +815,8 @@ class Player(QObject):
             self._start_audio(tr, at, d)
             self._meta = " · ".join(x for x in (tr.year, tr.fmt) if x)
             self.trackChanged.emit()
-        elif self._live and vid == self.tracks[self.cur_idx()].vid and d["began"] != self._live:       # новая ссылка дала другой файл
+        elif self._live and vid == self.tracks[self.cur_idx()].vid and d["began"] != self._live and not self.fetch.have(vid):
+            # новая ссылка дала другой файл (а если песня уже скачана — это едет звук Premium, см. _better)
             self._start_audio(self.tracks[self.cur_idx()], self.rel_pos(), d)
 
     def _go_on(self) -> bool:
@@ -845,7 +872,7 @@ class Player(QObject):
         if i is not None and rate and i != self.cur_idx():
             self.tracks[i].bitrate = rate
         if not self._waiting and i is not None and i == self.cur_idx():
-            self._better(self.tracks[i])
+            self._better()
         if not self._waiting or self._waiting[0] != vid:
             return
         at, self._waiting = self._waiting[1], None
@@ -857,18 +884,24 @@ class Player(QObject):
         if self._toast == T("загружаю…"):
             self.showToast("")
 
-    def _better(self, tr):
-        """Играющая докачалась в звуке Premium — перейти на него с того же места."""
-        f, at = str(ytm.audio_file(tr.vid)), self.rel_pos()
-        if f == tr.path or self._ended or (tr.duration and at > tr.duration - 15):
-            return
+    def _better(self, to=None) -> bool:
+        """Играющая докачалась в звуке Premium — перейти на него. Только когда не слышно — на паузе или при перемотке (to):
+        посреди песни это дырка в 10–40 мс, через несколько секунд после нажатия (30.12)."""
+        i = self.cur_idx()
+        tr = self.tracks[i] if i is not None else None
+        if not isinstance(tr, ytm.YtTrack) or self._waiting or self._ended or not (self._paused or to is not None):
+            return False
+        f, at = str(ytm.best_file(tr.vid)), self.rel_pos() if to is None else to
+        if f == tr.path or not os.path.exists(f) or (tr.duration and at > tr.duration - 15):
+            return False
         tr.path = f
         tr.ext, tr.bitrate = ytm.sound_of(tr)
         self._live = ""
-        self.mpv.cmd("loadfile", f, "replace", -1, f"start={at + 0.05:.3f}")
+        self.mpv.cmd("loadfile", f, "replace", -1, f"start={at:.3f}")
         self._loadAt = time.monotonic()
         self._meta = " · ".join(x for x in (tr.year, tr.fmt) if x)
         self.trackChanged.emit()
+        return True
 
     def _on_audio_fail(self, vid, why):
         """Играющая не загрузилась: сказать почему и взять следующую; нет сети или три подряд — остановиться."""
@@ -1261,7 +1294,7 @@ class Player(QObject):
         if gen != self.gen:
             return
         if res is not None and res is self.lyrics:      # время слов не нашлось: текст прежний, можно разбирать голос
-            if not self._tap and res.lines and not res.instrumental and not res.tag and (not res.synced or res.source == "auto" or self._page == "zen"):
+            if not self._tap and res.lines and not res.instrumental and (not res.tag or res.rough) and (not res.synced or res.source == "auto" or self._page == "zen"):
                 self._auto_sync(gen)
             return
         if self._tap:
@@ -1277,7 +1310,7 @@ class Player(QObject):
             self._lines = [t or "♪" for _, t in res.lines]
             if res.source == "heard":
                 self.showToast(T("слова на слух — могут быть ошибки"))
-            if not res.tag and not res.asking and (not res.synced or res.source == "auto" or self._page == "zen"):
+            if (not res.tag or res.rough) and not res.asking and (not res.synced or res.source == "auto" or self._page == "zen"):
                 self._auto_sync(gen)
         self._line = -1
         self.lyricsChanged.emit()
@@ -1287,32 +1320,51 @@ class Player(QObject):
         if not self.cfg.get("auto_sync", True) or self.opos < 0 or not LYRSYNC.exists():
             return
         tr = self.tracks[self.order[self.opos]]
-        if tr.uid in self._syncTried or isinstance(tr, ytm.YtTrack):       # голос разбирают только у своих файлов
+        key = tr.uid, lyr.better
+        yt = isinstance(tr, ytm.YtTrack)
+        if key in self._syncTried or yt and not self.lyrics.rough:       # у песен YouTube голос слушает только «Точнее»
             return
-        self._syncTried.add(tr.uid)
-        had = self.lyrics.synced
+        self._syncTried.add(key)
+        had, tagged = self.lyrics.synced, bool(self.lyrics.tag)
+        steps = [TOCHNEE, tr.uid] if self.lyrics.rough else None, None if tagged else [LYRSYNC, "files", tr.uid]
+        if yt:
+            steps = [TOCHNEE, "yt", json.dumps(tr.dump(), ensure_ascii=False)],
         self._stop_sync()
         if not had:
             self._toast = T("текст без времени строк — ищу его в голосе (~30 с)…")
             self.statusChanged.emit()
 
-        def work():
+        def step(cmd):
             try:
-                proc = subprocess.Popen([str(LYRSYNC), "files", tr.uid], stdout=subprocess.DEVNULL,
+                proc = subprocess.Popen([str(x) for x in cmd], stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL, start_new_session=True)
                 self._syncProc = proc
                 proc.wait(timeout=900)
             except Exception:
-                return
+                return None
             finally:
                 if self._syncProc is not None and self._syncProc.poll() is not None:
                     self._syncProc = None
-            if gen != self.gen:
-                return
+            if gen != self.gen or key[1] != lyr.better:      # песню сменили или «Точнее» переключили
+                return None
             try:
-                res = lyr.find(tr.uid, tr.artist or tr.album_artist, tr.title, tr.album, tr.duration, False)
+                return lyr.find(tr.uid, tr.artist or tr.album_artist, tr.title, tr.album, tr.duration, False)
             except Exception:
+                return None
+
+        def work():
+            res, till = None, time.time() + 300
+            while yt and not self.fetch.have(tr.vid) and gen == self.gen and key[1] == lyr.better and time.time() < till:
+                time.sleep(1)                    # песня ещё качается: слушать надо готовый файл, второй раз её не просим
+            if yt and not self.fetch.have(tr.vid):
+                self._syncTried.discard(key)
                 return
+            for cmd in filter(None, steps):      # точнее не вышло — обычный разбор, как без него
+                res = step(cmd)
+                if gen != self.gen or key[1] != lyr.better or (res is not None and res.tag):
+                    break
+            if gen != self.gen and res is None:  # песню сменили посреди разбора — вернутся к ней, попробуем снова
+                self._syncTried.discard(key)
             if res is not None and res.tag:
                 self._lyricsReady.emit(gen, res)
                 if res.tag == "low" and not res.synced:
@@ -1375,6 +1427,8 @@ class Player(QObject):
             elif n == "pause":
                 self._set("paused", bool(msg.get("data")))
                 self.pausedChanged.emit()
+                if self._paused:
+                    self._better()
             elif n == "volume" and msg.get("data") is not None:
                 self._volume = float(msg["data"])
                 self.volumeChanged.emit()
@@ -1585,6 +1639,8 @@ class Player(QObject):
     synced = prop(bool, "synced", lyricsChanged)
     lyrState = prop(str, "lyrState", lyricsChanged)
     letters = prop(bool, "letters", lyrModeChanged)
+    canBetter = Property(bool, lambda self: all(x.exists() for x in (TOCHNEE, TOCHNEE.parents[1] / ".qwen/bin/python", Path.home() / ".cache/w2v-lyrics/model.safetensors")), constant=True)
+    better = Property(bool, lambda self: lyr.better, notify=lyrModeChanged)
     tap = prop(bool, "tap", lyrModeChanged)
     line = prop(int, "line", lineChanged)
     sung = prop(int, "sung", lineChanged)
@@ -1631,7 +1687,7 @@ class Player(QObject):
         if p != self._page:
             self._page = p
             self.pageChanged.emit()
-            if p == "zen" and self.lyrics and self.lyrics.lines and not self.lyrics.tag and not self.lyrics.asking:
+            if p == "zen" and self.lyrics and self.lyrics.lines and (not self.lyrics.tag or self.lyrics.rough) and not self.lyrics.asking:
                 self._auto_sync(self.gen)      # буквы и проверка времени — для песни, которую смотрят
 
     @Slot()
@@ -1670,7 +1726,8 @@ class Player(QObject):
             return
         tr = self.tracks[self.order[self.opos]]
         t = min(max(t, 0), max(self._duration - 0.5, 0))
-        self.mpv.cmd("seek", t + tr.start, "absolute")
+        if not self._better(t):
+            self.mpv.cmd("seek", t + tr.start, "absolute")
         QTimer.singleShot(150, self.seeked.emit)
 
     @Slot(int)
@@ -1709,6 +1766,20 @@ class Player(QObject):
         self._save({"lyr_letters": self._letters})
         self.lyrModeChanged.emit()
         self.showToast(T("подсветка: буквы") if self._letters else T("подсветка: строка целиком"))
+
+    @Slot(bool)
+    def setBetter(self, on):
+        """«Время слов» в «Настройках»: как обычно / точнее (w2v-bert по самой песне)."""
+        if on == lyr.better or (on and not self.canBetter):
+            return
+        lyr.better = on
+        self._save({"words_better": on})
+        self.lyrModeChanged.emit()
+        ly = self.lyrics
+        if ly and ly.lines and not ly.asking and not self._tap and self.cur_idx() is not None:
+            self._stop_sync()
+            self._syncTried.discard((self.tracks[self.order[self.opos]].uid, on))      # прерванное переключением — заново
+            self._reload_lyrics()
 
     @Slot()
     def tapStart(self):
@@ -1819,17 +1890,84 @@ class Player(QObject):
         from PySide6.QtGui import QGuiApplication
         from .. import report
         try:
-            f = report.save(self, words, kind)
+            files = report.save(self, words, kind, self._shot)
         except OSError as e:
             self.showToast(T("не вышло записать файл: {0}").format(e.strerror))
             return
         m = QMimeData()
-        m.setUrls([QUrl.fromLocalFile(str(f))])
-        m.setData("x-special/gnome-copied-files", b"copy\n" + f.as_uri().encode())
+        m.setUrls([QUrl.fromLocalFile(str(f)) for f in files])
+        m.setData("x-special/gnome-copied-files", "\n".join(["copy", *(f.as_uri() for f in files)]).encode())
         QGuiApplication.clipboard().setMimeData(m)
-        self._reported = f.name
-        self.reportReady.emit(str(f))
-        self.showToast(T("файл готов и уже в буфере — вставь его в чат (Ctrl+V)"))
+        self._reported = files[0].name
+        self.reportReady.emit(str(files[0]))
+        self.showToast(T("файл и снимок уже в буфере — вставь их в чат (Ctrl+V)") if self._shot else T("файл готов и уже в буфере — вставь его в чат (Ctrl+V)"))
+        self.shotDrop()
+
+    # снимок к репорту: живёт в памяти, на диск попадает только по кнопке «Собрать»
+    shotChanged = Signal()
+    _shot = _grab = None
+    _shotPic = ""
+    shotPic = Property(str, lambda self: self._shotPic, notify=shotChanged)
+
+    def _set_shot(self, img) -> bool:
+        from PySide6.QtCore import QBuffer, QIODevice, Qt
+        if img is None or img.isNull():
+            return False
+        big = max(img.width(), img.height())
+        self._shot = img.scaled(2560, 2560, Qt.KeepAspectRatio, Qt.SmoothTransformation) if big > 2560 else img
+        b = QBuffer()
+        b.open(QIODevice.WriteOnly)
+        self._shot.scaled(320, 180, Qt.KeepAspectRatio, Qt.SmoothTransformation).save(b, "PNG")
+        self._shotPic = "data:image/png;base64," + bytes(b.data().toBase64()).decode()
+        self.shotChanged.emit()
+        return True
+
+    @Slot(QObject)
+    def shotReady(self, win):
+        """Окно ноты, пока «Сообщить» его ещё не закрыло; приложится, только если нажать «Снимок ноты»."""
+        self.shotDrop()
+        self._grab = win.grabWindow()
+
+    @Slot()
+    def shotOwn(self):
+        self._set_shot(self._grab)
+
+    @Slot(result=bool)
+    def shotPaste(self):
+        """Ctrl+V: картинка или файл картинки из буфера. False — там текст, вставлять как обычно."""
+        from PySide6.QtGui import QGuiApplication
+        m = QGuiApplication.clipboard().mimeData()
+        if m is None:
+            return False
+        if m.hasUrls():
+            return self._shot_file(m.urls())
+        return m.hasImage() and not m.hasText() and self._set_shot(QGuiApplication.clipboard().image())
+
+    def _shot_file(self, urls) -> bool:
+        from PySide6.QtGui import QImageReader
+        for u in urls:
+            if u.isLocalFile():
+                r = QImageReader(u.toLocalFile())
+                r.setAutoTransform(True)
+                if self._set_shot(r.read()):
+                    return True
+        return False
+
+    @Slot("QVariantList")
+    def shotFiles(self, urls):
+        from PySide6.QtCore import QUrl
+        if not self._shot_file([QUrl(u) for u in urls]):
+            self.showToast(T("это не картинка"))
+
+    @Slot()
+    def shotDrop(self):
+        self._shot, self._shotPic = None, ""
+        self.shotChanged.emit()
+
+    @Slot()
+    def shotEnd(self):
+        self._grab = None
+        self.shotDrop()
 
     lang = Property(str, lambda self: i18n.LANG, constant=True)
 
@@ -1974,9 +2112,50 @@ class Player(QObject):
         """Новая случайная комбинация: основа (свой эффект) + в ~1/3 случаев фильтр поверх."""
         self._vizPrev = (self._vizBase, self._vizFilt)
         # обложка как основа убрана: на светлых/минималистичных обложках выходил белый экран
-        base = random.choice([i for i in range(len(self.VIZ_BASE)) if i != self._vizBase] or [0])
-        filt = random.randrange(len(self.VIZ_FILT)) if self.VIZ_FILT and random.random() < 0.33 else -1
+        base = self._viz_pick(self.VIZ_BASE, self._vizBase)
+        filt = self._viz_pick(self.VIZ_FILT, -1) if random.random() < 0.33 else -1
         self._vizBase, self._vizFilt = base, filt
+
+    def _viz_pick(self, kind, now) -> int:
+        """Случайный из разрешённых, не тот же; остался один — он и есть, не осталось — -1."""
+        may = [i for i, v in enumerate(kind) if v["file"] not in self._vizOff]
+        return random.choice([i for i in may if i != now] or may or [-1])
+
+    vizOffChanged = Signal()
+    vizEffects = Property("QVariantList", lambda self: [
+        {"file": v["file"], "name": self._viz_t(v["name"].removeprefix("узор: ")), "over": v["kind"] == "lj", "off": v["file"] in self._vizOff,
+         "pic": "shaders/mini/" + v["file"].rsplit("/", 1)[-1].split(".")[0] + ".jpg"} for v in self.VIZ_BASE + self.VIZ_FILT], notify=vizOffChanged)
+
+    def _viz_set_off(self, off):
+        self._vizOff = off
+        def fix(b, f):      # выключенное уходит с экрана сразу, и Shift+V его не вернёт
+            if b >= 0 and self.VIZ_BASE[b]["file"] in off: b = self._viz_pick(self.VIZ_BASE, b)
+            return b, -1 if f >= 0 and self.VIZ_FILT[f]["file"] in off else f
+        self._vizBase, self._vizFilt = fix(self._vizBase, self._vizFilt)
+        self._vizPrev = fix(*self._vizPrev)
+        self.vizOffChanged.emit()
+        self.viewChanged.emit()
+        self._save({"viz_off": sorted(off)})
+
+    @Slot(str)
+    def vizToggle(self, file):
+        """Больше не показывать эффект / вернуть. Последнюю основу не выключить: показывать стало бы нечего."""
+        off = self._vizOff ^ {file}
+        if all(v["file"] in off for v in self.VIZ_BASE):
+            return self.showToast(T("хоть один эффект должен остаться"))
+        self._viz_set_off(off)
+
+    @Slot(bool)
+    def vizAllOn(self, over):
+        self._viz_set_off(self._vizOff - {v["file"] for v in (self.VIZ_FILT if over else self.VIZ_BASE)})
+
+    @Slot()
+    def vizBan(self):
+        """Кнопка в zen. Поверх лежит узор — убираем его (он и виден), основа остаётся; нет узора — саму основу."""
+        if self._vizBase < 0: return
+        v = self.VIZ_FILT[self._vizFilt] if self._vizFilt >= 0 else self.VIZ_BASE[self._vizBase]
+        self.vizToggle(v["file"])
+        if v["file"] in self._vizOff: self.showToast(T("больше не покажу: {0} (вернуть — в «Настройках»)").format(self._viz_t(v["name"])))
 
     def viz_name(self) -> str:
         b = T("обложка") if self._vizBase < 0 else self.VIZ_BASE[self._vizBase]["name"]

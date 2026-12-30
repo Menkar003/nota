@@ -481,7 +481,7 @@ def home(params="") -> list[dict]:
                     continue
                 it.update(kind="song", id=t.vid, sub=who, song=t.dump())
             elif str(c.get("browseId", "")).startswith("MPRE"):
-                it.update(kind="album", id=c["browseId"], who=(c.get("artists") or [{}])[0].get("name") or "", sub=" · ".join(x for x in (c.get("type") or T("Альбом"), who) if x))
+                it.update(kind="album", id=c["browseId"], who=(c.get("artists") or [{}])[0].get("name") or "", who_id=(c.get("artists") or [{}])[0].get("id") or "", sub=" · ".join(x for x in (c.get("type") or T("Альбом"), who) if x))
             elif c.get("playlistId"):
                 it.update(kind="playlist", id=c["playlistId"], sub=c.get("description") or T("Плейлист"))
             else:
@@ -563,7 +563,7 @@ def library() -> dict:
     """Сохранённые альбомы и исполнители — страница того же вида, что у исполнителя."""
     api = _api(LANG)
     discs = [dict(kind="album", id=x["browseId"], title=x.get("title") or "", song=None, pic=sized(_pic(x), 320),
-                  who=(x.get("artists") or [{}])[0].get("name") or "",
+                  who=(x.get("artists") or [{}])[0].get("name") or "", who_id=(x.get("artists") or [{}])[0].get("id") or "",
                   sub=" · ".join(v for v in (", ".join(a["name"] for a in x.get("artists") or [] if a.get("name")), str(x.get("year") or "")) if v))
              for x in api.get_library_albums(limit=1000) if str(x.get("browseId", "")).startswith("MPRE")]
     who, seen = [], set()
@@ -617,7 +617,9 @@ def songs_of(kind: str, id: str) -> dict:
             if t := _track(x):
                 t.track_no, t.album_artist = int(x.get("trackNumber") or n), who.split(", ")[0]
                 rows.append(t)
-        return dict(title=d["title"], sub=" · ".join(x for x in (who, str(d.get("year") or "")) if x), pic=_pic(d), tracks=rows)
+        first = (d.get("artists") or [{}])[0]             # его имя в шапке — ссылка; у сборника страницы нет
+        return dict(title=d["title"], sub=" · ".join(x for x in (who, str(d.get("year") or "")) if x), pic=_pic(d), tracks=rows,
+                    who=first.get("name") or "", who_id=first.get("id") or "")
     d = api.get_playlist(id, limit=None if signed() else 300)
     return dict(title=d["title"], sub=(d.get("author") or {}).get("name") or T("Плейлист"), pic=_pic(d),
                 tracks=[t for x in d["tracks"] if (t := _track(x))])

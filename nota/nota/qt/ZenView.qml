@@ -591,7 +591,9 @@ Item {
             model: zen.visible ? player.lines : []        // спрятанные строки не строить: из-за них песня включалась рывком
             spacing: 14
             interactive: !player.synced
-            currentIndex: player.synced ? Math.max(player.line, 0) : -1
+            // count: строки строятся при открытии zen, и без пересчёта список остался бы в начале песни до следующей строки
+            currentIndex: player.synced && count > 0 ? Math.max(player.line, 0) : -1
+            onCountChanged: if (count > 0 && player.synced) Qt.callLater(function() { if (lv.currentIndex > 0) lv.positionViewAtIndex(lv.currentIndex, ListView.SnapPosition) })
             highlightFollowsCurrentItem: true
             highlightRangeMode: player.synced ? ListView.StrictlyEnforceRange : ListView.NoHighlightRange
             preferredHighlightBegin: height * 0.36
@@ -761,6 +763,8 @@ Item {
         // клип на всё окно закрывает и фон, и волну: остаётся только «Свернуть клип»
         Item { width: 6; height: 1; visible: !player.clip.isFull && (player.clip.on || player.view === "viz" || player.view === "wave") }
         Chip { solid: true; visible: player.view === "viz" && !player.clip.isFull; label: qsTr("Другой эффект"); onClicked: player.vizStep(1) }
+        // в узком окне ряд накрыл бы название: там выключают в настройках
+        Chip { solid: true; visible: player.view === "viz" && !player.clip.isFull && viewRow.parent.width >= 1100; label: qsTr("Больше не показывать"); onClicked: player.vizBan() }
         Chip { solid: true; visible: player.view === "viz" || player.clip.on; label: !zen.vizFull ? qsTr("На всё окно") : player.clip.on ? qsTr("Свернуть клип") : qsTr("Вернуть обложку"); onClicked: player.clip.on ? player.clip.toggleFull() : player.toggleVizFull() }
         Chip { solid: true; visible: player.view === "wave" && !player.clip.isFull; label: qsTr("Другая волна"); onClicked: player.waveStep(1) }
     }

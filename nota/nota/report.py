@@ -158,7 +158,12 @@ def folder() -> Path:
     return d if d.is_dir() else Path.home()
 
 
-def save(player, words: str, kind: str = "problem") -> Path:
+def save(player, words: str, kind: str = "problem", shot=None) -> list[Path]:
+    """Текст и, если приложен, снимок (QImage) рядом с тем же именем."""
     f = folder() / time.strftime("nota-репорт-%Y-%m-%d-%H%M%S.txt")
     f.write_text(build(player, words, kind), encoding="utf-8")
-    return f
+    if shot is None:
+        return [f]
+    if not shot.save(str(f.with_suffix(".png")), "PNG"):
+        raise OSError(0, "PNG")
+    return [f, f.with_suffix(".png")]

@@ -189,6 +189,7 @@ Window {
         menu: songMenu
         id: queue
         objectName: "queuePanel"
+        onGone: libView.searchField.text = ""
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.bottomMargin: win.barH

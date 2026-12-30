@@ -231,7 +231,7 @@ Item {
             text: qsTr("Сообщить")
             color: rm.containsMouse ? "#ffffff" : "#8a8aa0"
             font.family: lib.fontName; font.pixelSize: 13
-            MouseArea { id: rm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: reportBox.open() }
+            MouseArea { id: rm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { player.shotReady(lib.Window.window); reportBox.open() } }
         }
 
         Text { textFormat: Text.PlainText;       // настройки
@@ -372,15 +372,37 @@ Item {
                 font.weight: Font.Bold
                 elide: Text.ElideRight
             }
-            Text { textFormat: Text.PlainText;
+            Item {
+                id: subRow
                 transformOrigin: Item.TopLeft
                 scale: head.mix(14 / 16, 1)
-                width: head.calmWidth(14 / 16); height: implicitHeight * scale
-                text: browser.sub
-                color: "#b4b4c6"
-                font.family: lib.fontName
-                font.pixelSize: 16
-                elide: Text.ElideRight
+                width: head.calmWidth(14 / 16); height: subRest.implicitHeight * scale
+                Text { textFormat: Text.PlainText      // имя — ссылка на исполнителя
+                    id: subWho
+                    objectName: "subWho"
+                    visible: text !== ""
+                    // не по implicitWidth: у первого альбома после запуска она оставалась 0, и имени не было видно
+                    width: text === "" ? 0 : Math.min(Math.ceil(whoSize.advanceWidth) + 1, subRow.width)
+                    TextMetrics { id: whoSize; font: subWho.font; text: browser.subWho }
+                    text: browser.subWho
+                    color: swm.containsMouse ? "#ffffff" : "#d4d4e0"
+                    font.underline: swm.containsMouse
+                    font.family: lib.fontName
+                    font.pixelSize: 16
+                    elide: Text.ElideRight
+                    MouseArea { id: swm; anchors.fill: parent; anchors.topMargin: -3; anchors.bottomMargin: -3
+                        hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.openSubWho() }
+                }
+                Text { textFormat: Text.PlainText
+                    id: subRest
+                    x: subWho.width
+                    width: Math.max(0, subRow.width - x)
+                    text: browser.sub.slice(browser.subWho.length)
+                    color: "#b4b4c6"
+                    font.family: lib.fontName
+                    font.pixelSize: 16
+                    elide: Text.ElideRight
+                }
             }
             Text { textFormat: Text.PlainText;   // жанр и качество
                 transformOrigin: Item.TopLeft
@@ -625,6 +647,7 @@ Item {
             required property bool playing
             required property string thumb
             required property real hue
+            required property string who
             width: GridView.view.cellWidth
             height: GridView.view.cellHeight
             readonly property real s: width - 24
@@ -737,11 +760,16 @@ Item {
                 x: 12; y: art.y + art.height + 28
                 transform: Translate { y: tile.grow }
                 width: tile.s
+                objectName: "tileSub"
                 text: tile.sub
-                color: "#8a8aa0"
+                color: tsm.containsMouse ? "#ffffff" : "#8a8aa0"
+                font.underline: tsm.containsMouse
                 font.family: lib.fontName
                 font.pixelSize: 12
                 elide: Text.ElideRight
+                MouseArea { id: tsm; width: Math.min(parent.width, parent.implicitWidth); height: parent.height
+                    enabled: tile.who !== ""; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: { var go = lib.focusContent; browser.act("tile", tile.index, "artist"); go() } }
             }
         }
     }
@@ -874,7 +902,7 @@ Item {
         readonly property bool brief: kind === "idea" || kind === "other"      // журнал не нужен
         readonly property var asks: ({ problem: qsTr("Что случилось? Можно пару слов"), idea: qsTr("Что добавить или поменять?"), complaint: qsTr("Что не нравится?"), other: qsTr("Пиши что угодно") })
         onOpened: { kind = "problem"; words.text = ""; words.forceActiveFocus() }
-        onClosed: lib.focusContent()
+        onClosed: { player.shotEnd(); lib.focusContent() }
         function send() { player.report(words.text, kind); close() }
         contentItem: Column {
             spacing: 12
@@ -901,7 +929,40 @@ Item {
                 border.color: words.activeFocus ? lib.accent : "#20ffffff"
                 TextArea { id: words; objectName: "reportWords"; anchors.fill: parent; wrapMode: TextArea.Wrap; color: "#ececf4"
                     placeholderText: reportBox.asks[reportBox.kind]; placeholderTextColor: "#8a8aa0"
+                    Keys.onPressed: function (e) { if (e.matches(StandardKey.Paste) && player.shotPaste()) e.accepted = true }
                     font.family: lib.fontName; font.pixelSize: 14; background: null }
+                DropArea { anchors.fill: parent; onEntered: function (d) { d.accepted = d.hasUrls }
+                    onDropped: function (d) { player.shotFiles(d.urls); d.accept() } }
+            }
+            Row {       // снимок: кнопка, а когда он есть — маленькая картинка с крестиком
+                width: parent.width; spacing: 12
+                Rectangle {
+                    objectName: "shotBtn"
+                    visible: player.shotPic === ""
+                    width: st.implicitWidth + 24; height: 32; radius: 16 * player.roundBtn
+                    color: sm.containsMouse ? "#2c2c40" : "#20202e"
+                    Text { textFormat: Text.PlainText; id: st; anchors.centerIn: parent; text: qsTr("Снимок ноты"); color: "#e0e0ee"; font.family: lib.fontName; font.pixelSize: 13 }
+                    MouseArea { id: sm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: { player.shotOwn(); words.forceActiveFocus() } }
+                }
+                Image {
+                    id: shotImg
+                    objectName: "shotImg"
+                    visible: player.shotPic !== ""
+                    source: player.shotPic
+                    width: 144; height: 90; fillMode: Image.PreserveAspectFit; horizontalAlignment: Image.AlignLeft; smooth: true; mipmap: true
+                    Rectangle {
+                        objectName: "shotX"
+                        x: shotImg.paintedWidth - 26; y: (shotImg.height - shotImg.paintedHeight) / 2 + 4; width: 22; height: 22; radius: 11
+                        color: sx.containsMouse ? "#e0404058" : "#c0101018"
+                        Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "✕"; color: "#ffffff"; font.pixelSize: 12 }
+                        MouseArea { id: sx; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: { player.shotDrop(); words.forceActiveFocus() } }
+                    }
+                }
+                Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; wrapMode: Text.Wrap; color: "#9a9aac"; font.family: lib.fontName; font.pixelSize: 12
+                    width: parent.width - parent.spacing - (shotImg.visible ? shotImg.width : st.implicitWidth + 24)
+                    text: shotImg.visible ? qsTr("Глянь, нет ли на снимке личного: имени, плейлистов. Сам он никуда не уходит.") : qsTr("или вставь свой: Ctrl+V либо перетащи в поле картинку") }
             }
             Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; color: "#9a9aac"; font.family: lib.fontName; font.pixelSize: 12
                 text: reportBox.brief ? qsTr("Соберу файл: твои слова и версия системы. Файл сам никуда не уходит — вставь его в чат.")
@@ -1034,7 +1095,8 @@ Item {
                 x: 14; width: 44
                 anchors.verticalCenter: parent.verticalCenter
                 horizontalAlignment: Text.AlignRight
-                text: trow.playing ? (player.paused ? "❚❚" : "♪") : (trow.disc ? trow.disc + "." : "") + trow.no
+                PauseMark { visible: trow.playing && player.paused; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; color: lib.accent }
+                text: trow.playing ? (player.paused ? "" : "♪") : (trow.disc ? trow.disc + "." : "") + trow.no
                 color: trow.playing ? lib.accent : "#6a6a80"
                 font.pixelSize: 13
             }
@@ -1321,8 +1383,12 @@ Item {
             spacing: 3
             Text { textFormat: Text.PlainText; width: parent.width; text: (card.c.title || "") + (cm.containsMouse ? "  ›" : ""); color: "#ffffff"; elide: Text.ElideRight
                 font.family: lib.fontName; font.pixelSize: 23; font.weight: Font.Bold }
-            Text { textFormat: Text.PlainText; width: parent.width; text: card.c.sub || ""; color: "#c4c4d2"; elide: Text.ElideRight
-                font.family: lib.fontName; font.pixelSize: 14 }
+            Text { textFormat: Text.PlainText; width: parent.width; text: card.c.sub || ""; color: csm.containsMouse ? "#ffffff" : "#c4c4d2"; elide: Text.ElideRight
+                objectName: "cardSub"
+                font.underline: csm.containsMouse; font.family: lib.fontName; font.pixelSize: 14
+                MouseArea { id: csm; width: Math.min(parent.width, parent.implicitWidth); height: parent.height
+                    enabled: !!card.c.who; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: { browser.act("card", 0, "artist"); search.text = ""; lib.focusContent() } } }
             Item { width: 1; height: 8; visible: !card.album }
             Row {
                 visible: !card.album
