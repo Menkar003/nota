@@ -113,12 +113,13 @@ Item {
                 readonly property bool inside: browser.accountObj.state === "in"
                 readonly property var own: [[qsTr("Моя музыка"), "grid"]]
                 readonly property var tube: [["YouTube Music", "home"]]
-                model: browser.files ? (player.music === "both" ? tube.concat(own) : own.concat(tube)).concat(inside ? [[qsTr("Библиотека"), "library"], [qsTr("История"), "history"]] : [])
-                     : inside ? [[qsTr("Главная"), "home"], [qsTr("Библиотека"), "library"], [qsTr("История"), "history"]] : [[qsTr("Главная"), "home"], [qsTr("История"), "grid"]]
+                readonly property var mine: [[qsTr("Часто слушаю"), "mine"]]
+                model: browser.files ? (player.music === "both" ? tube.concat(own) : own.concat(tube)).concat(inside ? [[qsTr("Библиотека"), "library"], [qsTr("История"), "history"]] : []).concat(mine)
+                     : (inside ? [[qsTr("Главная"), "home"], [qsTr("Библиотека"), "library"], [qsTr("История"), "history"]] : [[qsTr("Главная"), "home"], [qsTr("История"), "grid"]]).concat(mine)
                 Rectangle {
                     id: nrow
                     required property var modelData
-                    readonly property bool own: browser.pageId === "library" || browser.pageId === "history"
+                    readonly property bool own: browser.pageId === "library" || browser.pageId === "history" || browser.pageId === "mine"
                     readonly property bool sel: browser.files && modelData[1] === "home" ? browser.yt && !own : browser.files && modelData[1] === "grid" ? !browser.yt
                         : modelData[1] === "home" || modelData[1] === "grid" ? browser.view === modelData[1] : browser.pageId === modelData[1]
                     width: nav.width; height: 40
@@ -127,7 +128,7 @@ Item {
                     Text { textFormat: Text.PlainText; x: 18; anchors.verticalCenter: parent.verticalCenter; text: nrow.modelData[0]
                         color: nrow.sel ? "#ffffff" : "#c8c8d8"; font.family: lib.fontName; font.pixelSize: 15; font.bold: true }
                     MouseArea { id: nm; anchors.fill: parent; hoverEnabled: true
-                        onClicked: { var go = lib.focusContent; search.text = ""; var k = nrow.modelData[1]; if (k === "home") browser.goHome(); else if (k === "library") browser.openLibrary(); else if (k === "history") browser.openHistory(); else browser.selectArtist(0); go() } }
+                        onClicked: { var go = lib.focusContent; search.text = ""; var k = nrow.modelData[1]; if (k === "home") browser.goHome(); else if (k === "library") browser.openLibrary(); else if (k === "history") browser.openHistory(); else if (k === "mine") browser.openMine(); else browser.selectArtist(0); go() } }
                 }
             }
             Item { width: 1; height: 10 }
@@ -462,7 +463,7 @@ Item {
                 MouseArea { id: fm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.refresh() }
             }
             Repeater {
-                model: browser.view === "home" || head.discs || browser.pageId === "library" || browser.pageId.startsWith("found:") ? [] : [[qsTr("▶  Играть"), "play"], [qsTr("Перемешать"), "shuffle"]].concat(browser.tabsWho !== "" ? [[qsTr("Табы  ↗"), "tabs"]] : [])
+                model: browser.view === "home" || head.discs || browser.pageId === "library" || browser.pageId === "mine" || browser.pageId.startsWith("found:") ? [] : [[qsTr("▶  Играть"), "play"], [qsTr("Перемешать"), "shuffle"]].concat(browser.tabsWho !== "" ? [[qsTr("Табы  ↗"), "tabs"]] : [])
                 Rectangle {
                     required property var modelData
                     objectName: "head-" + modelData[1]

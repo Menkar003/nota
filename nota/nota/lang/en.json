@@ -523,5 +523,11 @@
 "Узор иногда ложится поверх эффекта. Щёлкни по тому, который не нравится, — больше не появится.": "A pattern sometimes covers an effect. Click one you don't like and it won't appear again.",
 "Щёлкни по эффекту, который не нравится, — больше не появится. Ещё щелчок — вернётся.": "Click an effect you don't like and it won't appear again. Click once more to bring it back.",
 "хоть один эффект должен остаться": "at least one effect has to stay",
-"больше не покажу: {0} (вернуть — в «Настройках»)": "won't show again: {0} (bring it back in Settings)"
+"больше не покажу: {0} (вернуть — в «Настройках»)": "won't show again: {0} (bring it back in Settings)",
+"Часто слушаю": "Most played",
+"На повторе": "On repeat",
+"Исполнители, которых ты слушаешь чаще всего": "Your most played artists",
+"за последние 30 дней": "last 30 days",
+"пока пусто: послушай несколько песен, и они появятся здесь": "nothing yet: play a few songs and they will show up here",
+"{0} прослушиваний": ["{0} play", "{0} plays"]
 }

@@ -327,7 +327,8 @@ ListView {
                 readonly property int col: Math.floor(index / row.lines)
                 width: row.line ? (shelf.songs ? shelf.calmSongW : shelf.calmCard + 20) : row.cellWidth; height: row.cellHeight
                 transform: Translate { x: row.line ? cell.col * (row.step - row.cellWidth) + row.contentX - row.pos : shelf.full ? row.grow * (cell.index % home.fullCols) : 0; y: shelf.full ? row.grow * Math.floor(cell.index / home.fullCols) : 0 }
-                readonly property bool cur: player.title !== "" && (modelData.kind === "song" ? player.title === modelData.title && player.artist === modelData.sub
+                readonly property bool noAlbum: !!modelData.plays && width < 620     // узко: число прослушиваний важнее альбома
+                readonly property bool cur: player.title !== "" && (modelData.kind === "song" ? player.title === modelData.title && player.artist === (modelData.by || modelData.sub)
                                                                               : (modelData.kind === "album" || modelData.kind === "own") && player.album === modelData.title)
                 Loader { anchors.fill: parent; active: cell.index < shelf.built; sourceComponent: Item {
                 Rectangle { visible: shelf.songs; anchors.fill: parent; anchors.rightMargin: 12; anchors.margins: 2; radius: 8 * player.roundCard; color: cm.containsMouse ? "#14ffffff" : "transparent" }
@@ -358,7 +359,7 @@ ListView {
                     Behavior on scale { NumberAnimation { duration: 140 } }
                     width: shelf.songs ? 44 : row.card; height: width
                     transform: Scale { xScale: shelf.songs ? 1 : 1 + row.grow / row.card; yScale: xScale }
-                    radius: (shelf.songs ? 4 : 8) * player.roundCover
+                    radius: cell.modelData.round ? width / 2 * Math.min(1, player.roundCover) : (shelf.songs ? 4 : 8) * player.roundCover
                     btn: shelf.songs ? 28 : 44
                     source: cell.modelData.pic
                     hot: cm.containsMouse
@@ -369,7 +370,7 @@ ListView {
                 Text { textFormat: Text.PlainText; visible: shelf.list; width: 40; height: parent.height; horizontalAlignment: Text.AlignRight; verticalAlignment: Text.AlignVCenter
                     text: cell.cur ? (player.paused ? "" : "♪") : cell.index + 1; color: cell.cur ? home.accent : "#6a6a80"; font.pixelSize: 13
                     PauseMark { visible: shelf.list && cell.cur && player.paused; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; color: home.accent } }
-                Text { id: albT; visible: shelf.list; 
+                Text { id: albT; visible: shelf.list && !cell.noAlbum; 
                     transform: Translate { x: (home.width - shelf.calmW) * 0.57 }
                     x: 118 + (parent.width - 208) * 0.57; width: (parent.width - 208) * 0.43 - (cellHover.hovered ? 62 : 0); height: parent.height; verticalAlignment: Text.AlignVCenter
                     elide: Text.ElideRight; textFormat: Text.PlainText; text: shelf.list ? (cell.modelData.song.album || "") : ""
@@ -394,12 +395,12 @@ ListView {
                 }
                 Column {
                     x: shelf.list ? 118 : shelf.songs ? 66 : 2
-                    y: shelf.list ? 20 : shelf.songs ? 9 : row.card + 18 + row.grow
-                    width: shelf.list ? (parent.width - 118 - 90) * 0.55 : shelf.songs ? parent.width - 66 - 24 : row.card - 4
+                    y: shelf.list ? (cell.modelData.plays ? 11 : 20) : shelf.songs ? 9 : row.card + 18 + row.grow
+                    width: shelf.list ? (parent.width - 118 - 90) * (cell.noAlbum ? 1 : 0.55) : shelf.songs ? parent.width - 66 - 24 : row.card - 4
                     spacing: 1
-                    Text { width: parent.width; elide: Text.ElideRight; text: cell.modelData.title; textFormat: Text.PlainText
+                    Text { width: parent.width; elide: Text.ElideRight; text: cell.modelData.title; textFormat: Text.PlainText; horizontalAlignment: cell.modelData.round ? Text.AlignHCenter : Text.AlignLeft
                         color: cell.cur ? Qt.lighter(home.accent, 1.5) : "#ececf4"; font.family: home.fontName; font.pixelSize: 14; font.weight: Font.DemiBold }
-                    Text { visible: !shelf.list; width: parent.width; elide: Text.ElideRight; textFormat: Text.PlainText
+                    Text { visible: !shelf.list || !!cell.modelData.plays; width: parent.width; horizontalAlignment: cell.modelData.round ? Text.AlignHCenter : Text.AlignLeft; elide: Text.ElideRight; textFormat: Text.PlainText
                         // на плитке не видно, песня это или альбом: у альбомов слово уже есть, у песни пишем сами
                         text: (!shelf.songs && cell.modelData.kind === "song" ? qsTr("Трек") + (cell.modelData.sub ? " · " : "") : "") + cell.modelData.sub
                         color: sm.containsMouse ? "#ffffff" : "#9a9aac"; font.underline: sm.containsMouse; font.family: home.fontName; font.pixelSize: 12
