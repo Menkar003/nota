@@ -37,7 +37,7 @@ Popup {
                         Row {
                             required property var modelData
                             spacing: 12
-                            Text { textFormat: Text.PlainText; width: 104; text: modelData[0]; color: "#ffffff"; font.family: box.fontName; font.pixelSize: 14; font.weight: Font.DemiBold }
+                            Text { textFormat: Text.PlainText; width: 118; text: modelData[0]; color: "#ffffff"; font.family: box.fontName; font.pixelSize: 14; font.weight: Font.DemiBold }
                             Text { textFormat: Text.PlainText; width: 230; text: modelData[1]; color: "#b4b4c6"; font.family: box.fontName; font.pixelSize: 14 }
                         }
                     }

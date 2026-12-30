@@ -16,6 +16,10 @@ def prepare(out: Path) -> dict:
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"sine={300 + k * 60}:d=30", "-metadata", f"title={title}",
                         "-metadata", f"artist={artist}", "-metadata", "album=Альбом", "-metadata", f"track={k + 1}", str(f)], check=True)
         f.with_suffix(".lrc").write_text("[00:01.00]первая строка\n[00:03.00]вторая строка\n", encoding="utf-8")
+    # альбом одним файлом: вторая песня начинается не с нуля и кончается раньше файла
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=500:d=720", str(music / "disk.flac")], check=True)
+    (music / "disk.cue").write_text('PERFORMER "Диск"\nTITLE "Одним файлом"\nFILE "disk.flac" WAVE\n' + "".join(
+        f'  TRACK {k + 1:02} AUDIO\n    TITLE "Часть {k + 1}"\n    INDEX 01 {m:02}:00:00\n' for k, m in enumerate((0, 4, 8))), encoding="utf-8")
     conf = out / "config" / "nota-ytm"
     conf.mkdir(parents=True, exist_ok=True)
     (conf / "config.json").write_text(json.dumps({"roots": [str(music)], "lyrics_online": False, "covers_online": False}), encoding="utf-8")
@@ -56,6 +60,12 @@ def inside():
     ok("перемотка", lambda: 14.5 < p.rel_pos() < 20)
     p.next()
     ok("следующая песня с начала", lambda: 0.2 < p.rel_pos() < 10)
+    cue = sorted((i for i, t in enumerate(p.tracks) if t.title.startswith("Часть")), key=lambda i: p.tracks[i].start)
+    if ok("альбом из .cue разобран на песни", lambda: len(cue) == 3):          # старый mpv (до 0.38) не начинал песню не с нуля
+        p.play_list(cue, 1)
+        ok("песня из середины файла", lambda: p.order[p.opos] == cue[1] and 0.5 < p.rel_pos() < 10)
+        p.seekTo(238.0)
+        ok("в конце сама включилась следующая", lambda: p.order[p.opos] == cue[2] and 0.3 < p.rel_pos() < 10)
     ok("навешанные на буквы значки убираются", lambda: len(tame("a" + "\u0489\u0310" * 20)) < 10)
     p.close()
     print("ИТОГ:", bad or "чисто", flush=True)

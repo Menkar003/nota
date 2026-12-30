@@ -676,10 +676,9 @@ class Player(QObject):
             self.waveChanged.emit()
             self._slow.start()
         elif tr.start or tr.end or at:
-            opts = f"start={tr.start + at:.3f}" + (f",end={tr.end:.3f}" if tr.end else "")
-            self.mpv.cmd("loadfile", tr.path, "replace", -1, opts)
+            self.mpv.load(tr.path, tr.start + at, tr.end)
         else:
-            self.mpv.cmd("loadfile", tr.path, "replace")
+            self.mpv.load(tr.path)
         self.mpv.set("pause", paused)
         if not yt:
             self._wave_soon(gen, tr)
@@ -857,10 +856,7 @@ class Player(QObject):
             tr.path = str(ytm.audio_file(tr.vid))          # мог появиться файл получше
             tr.ext, tr.bitrate = ytm.sound_of(tr)
         src = self._live or tr.path
-        if at:
-            self.mpv.cmd("loadfile", src, "replace", -1, f"start={at:.3f}")
-        else:
-            self.mpv.cmd("loadfile", src, "replace")
+        self.mpv.load(src, at)
         self._loadAt = time.monotonic()
         self._fails = 0
         ytm.touch(tr.vid)
@@ -900,7 +896,7 @@ class Player(QObject):
         tr.path = f
         tr.ext, tr.bitrate = ytm.sound_of(tr)
         self._live = ""
-        self.mpv.cmd("loadfile", f, "replace", -1, f"start={at:.3f}")
+        self.mpv.load(f, at)
         self._loadAt = time.monotonic()
         self._meta = " · ".join(x for x in (tr.year, tr.fmt) if x)
         self.trackChanged.emit()

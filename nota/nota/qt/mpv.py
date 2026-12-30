@@ -75,10 +75,18 @@ class Mpv(QObject):
             return
         QTimer.singleShot(300, self.start)   # mpv упал — поднять заново
 
+    def load(self, path, at=0.0, end=0.0):
+        """Включить с секунды at. По именам: место options в loadfile у mpv до 0.38 (Ubuntu 22 и 24) другое, и «replace, -1, start=…» там не играло (30.12)."""
+        opts = {k: f"{v:.3f}" for k, v in (("start", at), ("end", end)) if v}
+        self._send({"name": "loadfile", "url": str(path), "flags": "replace", **({"options": opts} if opts else {})})
+
     def cmd(self, *args):
+        self._send(list(args))
+
+    def _send(self, command):
         if self.sock.state() != QLocalSocket.ConnectedState:
             return
-        self.sock.write((json.dumps({"command": list(args)}) + "\n").encode())
+        self.sock.write((json.dumps({"command": command}) + "\n").encode())
         self.sock.flush()
 
     def set(self, name, value):
