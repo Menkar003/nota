@@ -18,11 +18,12 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from . import library
-from .library import fits
-from .loader import Dropped, Loader
+from .library import fits, tame
+from .loader import Dropped, Loader, robot
 from .net import fetch
 from .i18n import LANG, T, dec
 from .kind import NAME
+from . import report
 
 HOME = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / NAME / ("youtube" if NAME == "nota" else "")
 AUDIO, ART = HOME / "audio", HOME / "art"
@@ -188,7 +189,7 @@ def _connect(auth: tuple, language: str):
             try:
                 got = super()._send_request(endpoint, body, additionalParams)
                 if auth[1] is None or not _guest(got):
-                    return got
+                    return tame(got)
             except YTMusicServerError as e:
                 if auth[1] is None or "HTTP 401" not in str(e):
                     raise
@@ -197,8 +198,8 @@ def _connect(auth: tuple, language: str):
                 got = None
             else:
                 if not _renew(auth):
-                    return got
-            return _hl(YTMusic(dict(_auth[1]), language=known), language)._send_request(endpoint, body, additionalParams)
+                    return tame(got)
+            return tame(_hl(YTMusic(dict(_auth[1]), language=known), language)._send_request(endpoint, body, additionalParams))
     return _hl(Api(dict(auth[1]) if auth[1] else None, language=known), language)
 
 
@@ -495,6 +496,7 @@ def home(params="") -> list[dict]:
         try:
             t = _track(_whose(x["id"]))
         except Exception:  # noqa: BLE001
+            report.oops("песня из ответа YouTube")
             return
         if t and t.vid == x["id"] and t.artist:
             x["sub"] = t.artist
@@ -695,10 +697,11 @@ def _list_file(id: str) -> Path:
 def load_list(id: str) -> dict | None:
     """Плейлист, каким он был в прошлый раз, — открыть мгновенно."""
     try:
-        d = json.loads(_list_file(id).read_text())
+        d = tame(json.loads(_list_file(id).read_text()))
         d["tracks"] = [t for x in d["tracks"] if (t := load_track(x))]
         return d if d["tracks"] else None
     except Exception:  # noqa: BLE001
+        report.oops("сохранённый плейлист")
         return None
 
 
@@ -719,10 +722,11 @@ def save_list(id: str, got: dict):
 def load_page(id: str) -> dict | None:
     """«Библиотека» и «История», какими были в прошлый раз, — открыть мгновенно."""
     try:
-        d = json.loads(_list_file("page:" + id).read_text())
+        d = tame(json.loads(_list_file("page:" + id).read_text()))
         d["tracks"] = [load_track(x) for x in d["tracks"]]
         return d if all(d["tracks"]) and (d["tracks"] or d.get("shelves")) else None
     except Exception:  # noqa: BLE001
+        report.oops("сохранённая страница")
         return None
 
 
@@ -792,6 +796,7 @@ def _no_bars(data: bytes) -> bytes:
         im.crop(box).save(out, "JPEG", quality=93)
         return out.getvalue()
     except Exception:  # noqa: BLE001
+        report.oops("поля обложки")
         return data
 
 
@@ -833,6 +838,23 @@ for _k in ("no_proxy", "NO_PROXY"):        # звук и клип плееры �
 LOADER = Loader()              # yt-dlp живёт в отдельном процессе
 
 
+_shut = [0.0]                  # до какого времени YouTube не пускает без аккаунта
+
+
+def _no_login_ok() -> bool:
+    """Можно ли идти к YouTube без аккаунта (так быстрее). Отказал — полчаса ходить только с ним, если он есть."""
+    return time.monotonic() >= _shut[0] or not signed()
+
+
+def _shut_out(e) -> bool:
+    """Отказ «ты не робот?», а аккаунт есть — запомнить и сказать, что стоит попробовать с ним."""
+    if not (robot(e) and signed()):
+        return False
+    print("nota: YouTube не пускает без аккаунта, полчаса беру песни через него")
+    _shut[0] = time.monotonic() + 1800
+    return True
+
+
 def explain(e: Exception) -> str:
     """Ошибка yt-dlp → слова для плашки."""
     s = str(e)
@@ -872,7 +894,7 @@ class Fetcher(QObject):
 
     def look(self, vid: str):
         """Песню, похоже, сейчас нажмут."""
-        if not self.have(vid) and vid not in self.busy:
+        if _no_login_ok() and not self.have(vid) and vid not in self.busy:
             LOADER.look(vid)
 
     def have(self, vid: str) -> bool:
@@ -911,10 +933,12 @@ class Fetcher(QObject):
 
             def alive():
                 # нажали ту, что ещё только ищется долгим способом, — бросить и взять быстрым
-                return vid in self.wanted and not (rich[0] and vid == self.wanted[0] and vid not in self.open and not self.have(vid))
+                return vid in self.wanted and not (rich[0] and _no_login_ok() and vid == self.wanted[0] and vid not in self.open and not self.have(vid))
             first = bool(self.wanted) and vid == self.wanted[0] and not self.have(vid)
             # ту, что ждут прямо сейчас, — самым быстрым способом (~1 с); звук Premium (4–5 с) докачается следом, и нота на него перейдёт
             head = _auth if self._rich() and vid not in self.poor and not first else None
+            if not _no_login_ok() and not self.have(vid):
+                head = _auth
             try:
                 if head:
                     rich[0] = True
@@ -925,9 +949,19 @@ class Fetcher(QObject):
                     except Exception as e:  # noqa: BLE001      # с входом не вышло — как раньше, без него
                         print("nota: звук Premium:", vid, str(e)[:120], "|", getattr(e, "said", ""))
                         self.poor.add(vid)
+                        if not _no_login_ok():             # без него сейчас и подавно не пустят
+                            raise
                 rich[0] = False
                 if not self.have(vid):
-                    rate = self._get(vid, None, alive)
+                    try:
+                        rate = self._get(vid, None, alive)
+                    except Dropped:
+                        raise
+                    except Exception as e:  # noqa: BLE001
+                        if head or not _shut_out(e):
+                            raise
+                        rich[0] = True
+                        rate = self._get(vid, _auth, alive)
             except Dropped:
                 pass
             except Exception as e:  # noqa: BLE001
@@ -953,7 +987,7 @@ class Fetcher(QObject):
             d["at"] = time.monotonic()
             self.began.emit(vid, d)
         d = LOADER.get(vid, "rich" if head else "plain", AUDIO / (vid + ".audio"), alive, best=best_file(vid), have=self.have(vid),
-                       cookie=head[1]["cookie"] if head else "", key=f"{head[0]}.{_renewed}" if head else 0, began=began)
+                       cookie=head[1]["cookie"] if head else "", key=f"{head[0]}.{_renewed}" if head else 0, began=began, spare=not head and signed())
         if o := self.open.get(vid):
             self.slow = o["size"] / max(0.1, time.monotonic() - o["at"]) < 100_000
         if head and d["best"]:
@@ -1060,7 +1094,16 @@ def found_lists(q: str) -> list[dict]:
 
 def get_video(vid: str, alive, began, thrifty=False):
     """Картинка клипа (без звука, до 720p): адрес для плеера уходит в began. Живёт в памяти загрузчика, пока alive()."""
-    LOADER.get(vid, "picture", alive=alive, began=began, thrifty=thrifty)
+    if _no_login_ok():
+        try:
+            LOADER.get(vid, "picture", alive=alive, began=began, thrifty=thrifty, spare=signed())
+            return
+        except Dropped:
+            raise
+        except Exception as e:  # noqa: BLE001
+            if not _shut_out(e):
+                raise
+    LOADER.get(vid, "picture", alive=alive, began=began, thrifty=thrifty, cookie=_auth[1]["cookie"], key=f"{_auth[0]}.{_renewed}")
 
 
 def forget_videos():

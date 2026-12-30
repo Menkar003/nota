@@ -36,8 +36,26 @@ ListView {
     Connections {                        // «назад» — туда же, где листали
         target: home.artistPage ? browser : null
         function onLeaving() { if (home.visible) browser.keepSpot(home.contentY - home.originY) }
-        function onSpot(y) { home.toSpot(y); Qt.callLater(home.toSpot, y) }
+        function onSpot(y) { if (y > 0) home.buildAll(); home.toSpot(y); Qt.callLater(home.toSpot, y) }
     }
+    Connections { target: browser; function onToTop(page) { if (page === home.artistPage) home.positionViewAtBeginning() } }
+    // Карточки строятся понемногу, верхние первыми: все разом — это 50–70 мс, и страница открывалась с заминкой (30.12)
+    property bool atOnce: false          // «назад» к середине страницы — сразу все, иначе там мелькнёт пустое
+    property bool building: false
+    function buildAll() { atOnce = true; for (var i = 0; i < count; i++) { var s = itemAtIndex(i); if (s) s.built = s.every } }
+    FrameAnimation { running: home.building
+        onTriggered: {
+            var left = 8
+            for (var pass = 0; pass < 2; pass++)               // сначала то, что на экране
+                for (var i = 0; i < home.count && left > 0; i++) {
+                    var s = home.itemAtIndex(i)
+                    if (!s || s.built >= s.every || pass === 0 && (s.y > home.contentY + home.height || s.y + s.height < home.contentY)) continue
+                    var n = Math.min(left, s.total - s.built)
+                    left -= n
+                    s.built = s.built + n >= s.total ? s.every : s.built + n
+                }
+            if (left > 0) home.building = false
+        } }
     // Постояли на месте — ссылки на песни, что видны, взять заранее: нажмёшь, и звук сразу
     Timer { id: near; interval: 900
         onTriggered: {
@@ -52,7 +70,7 @@ ListView {
     onContentYChanged: near.restart()
     onContentHeightChanged: near.restart()
     onVisibleChanged: if (visible) near.restart()
-    Connections { target: home.model; function onDataChanged() { near.restart() } function onModelReset() { near.restart() } }
+    Connections { target: home.model; function onDataChanged() { near.restart() } function onModelReset() { home.atOnce = false; near.restart() } }
     function toSpot(y) { forceLayout(); contentY = originY + y; forceLayout(); contentY = originY + Math.max(0, Math.min(y, contentHeight - height)) }
     clip: true
     opacity: browser.moodBusy && !artistPage ? 0.45 : 1
@@ -190,6 +208,12 @@ ListView {
         // на странице всех дисков исполнителя — без предела: ради всех туда и пришли
         readonly property int cap: home.artistPage && browser.pageId.startsWith("discs:") ? 100000 : 60          // сразу строить сотни карточек — рывок
         readonly property bool list: songs && home.artistPage       // песни исполнителя — списком, как в альбоме
+        readonly property int every: 1000000
+        readonly property int number: items.length
+        readonly property string firstKind: number > 0 ? items[0].kind : ""
+        readonly property int total: Math.min(number, songs ? 40 : full ? cap : 12)        // дальше края экрана карточек всё равно нет
+        property int built: 0                  // сколько карточек уже можно строить
+        Component.onCompleted: { if (home.atOnce) built = every; else home.building = true }
         function firstSeen() { return row.line ? Math.round(row.pos / row.step) * row.lines : 0 }
         function seen() { return row.line ? Math.max(1, Math.round(row.viewAt(home.width) / row.step)) * row.lines : 10 }
         Connections { target: row; enabled: shelf.songs; function onPosChanged() { near.restart() } }
@@ -197,7 +221,7 @@ ListView {
         height: 46 + row.height + 28
         Text { textFormat: Text.PlainText;
             x: home.pad
-            width: shelf.calmW - home.pad * 2 - (shelf.items.length > 0 && shelf.items[0].kind === "own" ? 260 : 90)
+            width: shelf.calmW - home.pad * 2 - (shelf.firstKind === "own" ? 260 : 90)
             height: 40
             verticalAlignment: Text.AlignVCenter
             text: shelf.title
@@ -215,23 +239,23 @@ ListView {
             Arrow { label: "›"; can: row.pos < row.maxPos - 1; onClicked: row.go(1) }
         }
         Text { textFormat: Text.PlainText;
-            visible: !!shelf.full && !shelf.all && shelf.items.length > shelf.cap
+            visible: !!shelf.full && !shelf.all && shelf.number > shelf.cap
             anchors.right: parent.right; anchors.rightMargin: home.pad; y: 12
-            text: qsTr("Показать все (") + shelf.items.length + ")"
+            text: qsTr("Показать все (") + shelf.number + ")"
             color: alm.containsMouse ? "#ffffff" : Qt.lighter(home.accent, 1.5); font.family: home.fontName; font.pixelSize: 14; font.bold: true
             MouseArea { id: alm; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { home.shownAll[browser.pageId + shelf.title] = true; shelf.all = true } }
         }
         Text { textFormat: Text.PlainText;               // своя музыка в «Библиотеке»: сотни альбомов стрелками не пролистать
             objectName: "ownAll"
-            visible: shelf.items.length > 0 && shelf.items[0].kind === "own"
+            visible: shelf.firstKind === "own"
             anchors.right: parent.right; anchors.rightMargin: home.pad + 96; y: 12
-            text: qsTr("Показать все (") + shelf.items.length + ")"
+            text: qsTr("Показать все (") + shelf.number + ")"
             color: owm.containsMouse ? "#ffffff" : Qt.lighter(home.accent, 1.5); font.family: home.fontName; font.pixelSize: 14; font.bold: true
             MouseArea { id: owm; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.selectArtist(0) }
         }
         Text { textFormat: Text.PlainText;               // альбомы и синглы исполнителя — все на одной странице
             objectName: "discsAll"
-            visible: home.artistPage && shelf.items.length > 0 && !!shelf.items[0].more
+            visible: home.artistPage && shelf.number > 0 && !!shelf.items[0].more
             anchors.right: parent.right; anchors.rightMargin: home.pad + (arrows.visible ? 96 : 0); y: 12
             text: qsTr("Все") + "  ›"
             color: dcm.containsMouse ? "#ffffff" : Qt.lighter(home.accent, 1.5); font.family: home.fontName; font.pixelSize: 14; font.bold: true
@@ -245,7 +269,7 @@ ListView {
             // насколько карточка на экране больше разложенной
             readonly property real grow: shelf.songs ? 0 : shelf.full ? (home.cellAt(home.width) - shelf.calmCell) : home.card - shelf.calmCard
             flow: shelf.full ? GridView.FlowLeftToRight : GridView.FlowTopToBottom
-            readonly property int lines: shelf.full ? Math.ceil(count / home.fullCols) : shelf.songs ? Math.min(shelf.list ? 10 : 4, shelf.items.length) : 1
+            readonly property int lines: shelf.full ? Math.ceil(count / home.fullCols) : shelf.songs ? Math.min(shelf.list ? 10 : 4, shelf.number) : 1
             // Полка в ряд: сетка от очереди НЕ меняется (её шаг — для окна без очереди), иначе Qt сам двигает прокрутку и карточки
             // прыгают. Где карточка на экране, решают step (шаг сейчас) и pos (сколько пролистано) — одной формулой в Translate.
             readonly property bool line: !shelf.full && !shelf.list
@@ -305,6 +329,7 @@ ListView {
                 transform: Translate { x: row.line ? cell.col * (row.step - row.cellWidth) + row.contentX - row.pos : shelf.full ? row.grow * (cell.index % home.fullCols) : 0; y: shelf.full ? row.grow * Math.floor(cell.index / home.fullCols) : 0 }
                 readonly property bool cur: player.title !== "" && (modelData.kind === "song" ? player.title === modelData.title && player.artist === modelData.sub
                                                                               : (modelData.kind === "album" || modelData.kind === "own") && player.album === modelData.title)
+                Loader { anchors.fill: parent; active: cell.index < shelf.built; sourceComponent: Item {
                 Rectangle { visible: shelf.songs; anchors.fill: parent; anchors.rightMargin: 12; anchors.margins: 2; radius: 8 * player.roundCard; color: cm.containsMouse ? "#14ffffff" : "transparent" }
                 MouseArea { id: cm; anchors.fill: parent; anchors.rightMargin: shelf.songs ? 0 : 20; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -382,6 +407,7 @@ ListView {
                             enabled: cell.modelData.kind === "song" || (cell.modelData.kind === "album" && !!cell.modelData.who_id); hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: browser.act("home:" + shelf.index, cell.index, "artist") } }
                 }
+                } }
             }
         }
     }

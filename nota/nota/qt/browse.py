@@ -28,6 +28,7 @@ from ..i18n import LANG, T
 from .. import kind as KIND
 from ..win import WIN
 from .vpered import open_url
+from .. import report
 
 
 def fmt_time(t: float) -> str:
@@ -126,6 +127,7 @@ class LyricFind:
             try:
                 res = lyr.from_cache(t.uid)[1] or lyr.from_extra(t.uid)
             except Exception:
+                report.oops("поиск по словам: кэш")
                 res = None
             if res is None:
                 from_tags.append(i)
@@ -141,6 +143,7 @@ class LyricFind:
             try:
                 res = lyr.from_file(t.path)
             except Exception:
+                report.oops("поиск по словам: файл")
                 res = None
             if res and res.lines:
                 self.add(i, [x for _, x in res.lines])
@@ -283,6 +286,7 @@ class ThumbProvider(QQuickImageProvider):
         try:
             data = self.b.index.thumb(ent[0], ent[1], online=False)
         except Exception:
+            report.oops("маленькая обложка")
             data = None
         if data and blur:
             from PIL import Image
@@ -374,6 +378,7 @@ class Browser(QObject):
         self._spots: dict = {}
         self._askedList = None
         self.askedRows = ListModel(["q"])
+        self._picFiles: dict = {}               # папка альбома → файл мини-обложки, его адрес и ключ
         self.artistPage = ListModel(["title", "songs", "items", "full"])       # полки страницы исполнителя
         self._hist: list[tuple] = []            # откуда пришли на страницу YouTube
         self._seen: dict = {}                   # недавно открытые страницы: «назад» — сразу
@@ -974,6 +979,11 @@ class Browser(QObject):
         first = None if any(x["title"] in ("Послушать ещё раз", "Послушайте ещё раз", "Listen again", "Послухати ще раз", "Слухати знову", "Прослухати ще раз") and not x.get("own") for x in shelves) else self._again()
         put(([first] if first else []) + shelves)
 
+    def _home_top(self):
+        """Открыть «Главную» сверху, не строя карточки заново: полки те же, меняется разве что «Послушать ещё раз»."""
+        self._show_home([x for x in self.home.items if not x.get("own")], keep=True)
+        self.toTop.emit(False)
+
     @Slot()
     def goHome(self):
         self.query = ""
@@ -984,7 +994,7 @@ class Browser(QObject):
         self._view, self._header, self._sub, self._yt = "home", "YouTube Music" if KIND.FILES else T("Главная"), "", True
         if not self.home.items:
             try:
-                d = json.loads(self.HOME_FILE.read_text())
+                d = library.tame(json.loads(self.HOME_FILE.read_text()))
                 if d.get("lang", "ru") != LANG:
                     raise ValueError("главная на другом языке")
                 self._homeAt = d["at"]
@@ -995,7 +1005,7 @@ class Browser(QObject):
             except Exception:
                 self._show_home([])
         else:
-            self._show_home([x for x in self.home.items if not x.get("own")])
+            self._home_top()
         self.viewChanged.emit()
         if time.time() - self._homeAt > 3600 and self.account._state != "busy":     # входим — дождаться, чья главная
             self.loadHome()
@@ -1197,6 +1207,8 @@ class Browser(QObject):
             items.append(dict(kind="own", id=id, title=x["title"], sub=x["sub"], pic=self._pic(x), song=None))
         return ([dict(title=T("На компьютере"), songs=False, full=False, items=items)] if items else []) + shelves
 
+    toTop = Signal(bool)                        # страница открыта ещё раз и не перестроена — показать её с начала; True — «страница», False — «Главная»
+    _shownPage = ""                             # чьи полки сейчас в artistPage
     _own: dict = {}
     _fromLib = ""                               # из «Библиотеки» открыли свою стопку или коллекцию: «назад» — туда же
 
@@ -1237,7 +1249,9 @@ class Browser(QObject):
         again = not ready and it["kind"] in ("library", "history")        # что было в прошлый раз — сразу, свежее подменит тихо
         if again:
             ready = self._seen.get(it["id"]) or ytm.load_page(it["id"])
-        self.artistPage.set([] if ready else self._shelves([]))
+        if not ready:
+            self._shownPage = ""
+            self.artistPage.set(self._shelves([]))
         if ready:
             self._on_page(self._pageNo, (ready, False))
             if again:
@@ -1434,12 +1448,16 @@ class Browser(QObject):
         if "shelves" in got:
             self._artistAll = got["all"]
             rows = self._disc_shelf(got["discs"]) if "discs" in got else self._shelves(got["shelves"])
-            if self._quiet and [x["title"] for x in rows] == [x["title"] for x in self.artistPage.items]:
-                for k, x in enumerate(rows):          # тихо: полки на месте, меняются только карточки
+            # та же страница (тихо подменилась или открыли ещё раз): полки на месте, меняются только карточки
+            if (self._quiet or self._shownPage == self._pageId) and [x["title"] for x in rows] == [x["title"] for x in self.artistPage.items]:
+                for k, x in enumerate(rows):
                     if x["items"] != self.artistPage.items[k]["items"]:
                         self.artistPage.update(k, items=x["items"])
+                if not self._quiet:
+                    self.toTop.emit(True)
             else:
                 self.artistPage.set(rows)
+            self._shownPage = self._pageId
             self._show_tracks([], got["title"], got["sub"], got["pic"])
             if fresh:
                 self.player.showToast(T("обновлено"))
@@ -1562,9 +1580,13 @@ class Browser(QObject):
     def _pic(self, it) -> str:
         """Для плиток и строк: готовая мини-обложка — прямо файлом. Его читает сам Qt, без Python,
         и быстрая прокрутка не спотыкается; image://thumb — только если файла ещё нет."""
-        url = self._thumb_url(it)
-        f = self.index.thumb_file(it["cdir"])
-        return Path(f).as_uri() if f.exists() else url
+        d = it["cdir"]
+        got = self._picFiles.get(d)
+        if not got:                                  # имена файлов запомнить: альбомов сотни, а «Библиотека» спрашивает все
+            f = self.index.thumb_file(d)
+            got = self._picFiles[d] = (str(f), f.as_uri(), hashlib.sha1(d.encode()).hexdigest()[:20])
+        self.thumb_keys[got[2]] = (it["akey"], d)
+        return got[1] if os.path.exists(got[0]) else self._thumb_url(it)
 
     @Slot(result="QVariantList")
     def samples(self):
@@ -1589,7 +1611,7 @@ class Browser(QObject):
                 if ent and self.index.thumb(ent[0], ent[1], online=True):
                     self._netDone.emit(key)
             except Exception:
-                pass
+                report.oops("обложка из сети")
 
     def _on_net(self, key):
         self.rev[key] = self.rev.get(key, 0) + 1

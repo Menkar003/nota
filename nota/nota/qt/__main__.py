@@ -115,7 +115,7 @@ def main():
                 sys.exit(1)
             time.sleep(0.3)           # оно ещё запускается
 
-    from PySide6.QtCore import QUrl
+    from PySide6.QtCore import QTimer, QUrl
     from PySide6.QtGui import QGuiApplication, QIcon
     from PySide6.QtNetwork import QLocalServer
     from PySide6.QtQml import QQmlApplicationEngine
@@ -231,7 +231,7 @@ def main():
 
     mpris = MprisQt(player)
     for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, lambda *a: app.quit())
+        signal.signal(sig, lambda *a: QTimer.singleShot(0, app, app.quit))      # не сразу: сигнал ловится и посреди кадра, а quit тут же рушит окно — Qt падал
     app.aboutToQuit.connect(mpris.stop)
     app.aboutToQuit.connect(keeper.save)
     app.aboutToQuit.connect(player.close)

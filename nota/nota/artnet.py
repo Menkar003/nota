@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .library import album_norm, artist_key
 from .kind import NAME
+from . import report
 
 ART = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / NAME / "art"
 MISSES = ART / "misses.json"
@@ -38,6 +39,7 @@ def _misses() -> dict:
     try:
         return json.loads(MISSES.read_text())
     except Exception:
+        report.oops("список ненайденных обложек")
         return {}
 
 
@@ -93,6 +95,7 @@ def find_url(artist: str, album: str) -> str | None:
                     if _match(artist, name, r.get("artistName", ""), r.get("collectionName", "")) and r.get("artworkUrl100"):
                         return r["artworkUrl100"].replace("100x100bb", "1000x1000bb")
         except Exception:
+            report.oops("обложка: Deezer/iTunes")
             continue
     return _musicbrainz(artist, name)
 
@@ -116,7 +119,7 @@ def _musicbrainz(artist: str, name: str) -> str | None:
             except Exception:
                 continue
     except Exception:
-        pass
+        report.oops("обложка: MusicBrainz")
     return None
 
 
@@ -133,6 +136,7 @@ def fetch(album_dir: str, artist: str, album: str) -> bytes | None:
             cached_path(album_dir).write_bytes(data)
             return data
         except Exception:
+            report.oops("обложка: скачивание")
             return None  # сеть — попробуем в другой раз
     m = _misses()
     m[album_dir] = time.time()

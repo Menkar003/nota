@@ -71,6 +71,23 @@ class _Tee:
         return getattr(self.out, name)
 
 
+_seen = collections.Counter()
+
+
+def oops(where: str):
+    """Ошибка, которую нота пережила: строка в журнал. Нет файла — не ошибка; с одного места не больше пяти за запуск."""
+    e = sys.exc_info()[1]
+    if e is None or isinstance(e, FileNotFoundError):
+        return
+    _seen[where] += 1
+    if _seen[where] <= 5:
+        tb = e.__traceback__
+        while tb.tb_next:
+            tb = tb.tb_next
+        at = f"{Path(tb.tb_frame.f_code.co_filename).name}:{tb.tb_lineno}"
+        print(f"nota: {where}: {type(e).__name__} {str(e)[:200]} ({at})" + (" — дальше не пишу" if _seen[where] == 5 else ""), file=sys.stderr)
+
+
 def start():
     """Журнал этого запуска; прошлый остаётся рядом (вдруг нота упала, а репорт — уже после)."""
     global _file, _crash

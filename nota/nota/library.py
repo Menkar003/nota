@@ -13,12 +13,30 @@ from pathlib import Path
 import mutagen
 from .i18n import T
 from .kind import NAME
+from . import report
 
 AUDIO_EXT = {".mp3", ".flac", ".m4a", ".ogg", ".opus", ".wav", ".aac", ".wma", ".ape", ".wv", ".alac", ".aiff", ".aif"}
 FORMAT_RANK = {".flac": 5, ".wav": 5, ".ape": 5, ".wv": 5, ".aiff": 5, ".aif": 5, ".alac": 5,
                ".m4a": 3, ".opus": 3, ".ogg": 3, ".aac": 2, ".mp3": 2, ".wma": 1}
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / NAME / "library.json"
 CACHE_VERSION = 7
+
+
+# Значки, которые навешиваются на букву (ударения, волны, рамки). По одному-два — обычное письмо, десятками — украшательство:
+# столбик вылезает на соседние строки, и строка рисуется медленно. У арабского, иврита, тайского, тибетского законно бывает и три-четыре
+_HANG = re.compile("([\u0300-\u036f\u0483-\u0489\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]{2})[\u0300-\u036f\u0483-\u0489\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]+")
+_HANG_MORE = re.compile("([\u0591-\u05c7\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e8\u06ea-\u06ed\u0e31\u0e34-\u0e3a\u0e47-\u0e4e\u0f71-\u0f84]{4})[\u0591-\u05c7\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e8\u06ea-\u06ed\u0e31\u0e34-\u0e3a\u0e47-\u0e4e\u0f71-\u0f84]+")
+
+
+def tame(x):
+    """Лишние навешанные значки долой: в строке или во всех строках ответа YouTube / сохранённого файла."""
+    if isinstance(x, str):
+        return x if x.isascii() else _HANG_MORE.sub(r"\1", _HANG.sub(r"\1", x))
+    if isinstance(x, dict):
+        return {k: tame(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [tame(v) for v in x]
+    return x
 
 
 @dataclass
@@ -38,6 +56,9 @@ class Track:
     start: float = 0.0   # для песен из .cue: где песня начинается в большом файле
     end: float = 0.0     # и где кончается (0 — до конца файла)
     genre: str = ""
+
+    def __post_init__(self):
+        self.title, self.artist, self.album, self.album_artist = tame(self.title), tame(self.artist), tame(self.album), tame(self.album_artist)
 
     @property
     def uid(self) -> str:
@@ -133,6 +154,7 @@ def read_track(path: str, root: str | None = None) -> Track | None:
     try:
         f = mutagen.File(path, easy=True)
     except Exception:
+        report.oops("теги файла")
         f = None
     tags = (f.tags if f is not None and f.tags is not None else {}) or {}
     info = getattr(f, "info", None)
@@ -184,7 +206,7 @@ def load(roots: list[str], skip: list[str], progress=None) -> list[Track]:
         if data.get("version") == CACHE_VERSION:
             cache = data["files"] if isinstance(data["files"], dict) else {}
     except Exception:
-        pass
+        report.oops("кэш библиотеки")
     files = find_files(roots, skip, with_root=True)
     tracks, new_cache = [], {}
     total = len(files)
@@ -362,6 +384,7 @@ def embedded_cover(path: str) -> bytes | None:
     try:
         f = mutagen.File(path)
     except Exception:
+        report.oops("обложка в файле")
         f = None
     if f is not None:
         pics = getattr(f, "pictures", None)
@@ -437,13 +460,14 @@ def folder_cover(path: str) -> bytes | None:
                 im.save(buf, "JPEG", quality=92)
                 return buf.getvalue()
             except Exception:
-                pass
+                report.oops("картинка в папке")
     for p in imgs[:8]:
         try:
             data = p.read_bytes()
             Image.open(io.BytesIO(data))  # только заголовок: битые/не-картинки пропускаем
             return data
         except Exception:
+            report.oops("картинка в папке")
             continue
     return None
 
@@ -674,7 +698,7 @@ def expand_cue(tracks: list[Track]) -> list[Track]:
                         try:
                             cues.append(parse_cue(os.path.join(d, fn)))
                         except Exception:
-                            pass
+                            report.oops("файл .cue")
             except OSError:
                 pass
             cue_cache[d] = cues

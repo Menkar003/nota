@@ -184,7 +184,7 @@ Item {
         Rectangle {  // вышло обновление
             id: updRow
             objectName: "updRow"
-            readonly property string st: browser.updObj.state
+            readonly property string st: browser.updObj.state      // не заводить в файле id: st — он перекроет, и плашка висит всегда (сборка 8)
             visible: st !== ""
             anchors.bottom: accRow.top; anchors.bottomMargin: 8
             x: 12; width: parent.width - 24; height: 52; radius: 10 * player.roundCard
@@ -939,9 +939,9 @@ Item {
                 Rectangle {
                     objectName: "shotBtn"
                     visible: player.shotPic === ""
-                    width: st.implicitWidth + 24; height: 32; radius: 16 * player.roundBtn
+                    width: shotTxt.implicitWidth + 24; height: 32; radius: 16 * player.roundBtn
                     color: sm.containsMouse ? "#2c2c40" : "#20202e"
-                    Text { textFormat: Text.PlainText; id: st; anchors.centerIn: parent; text: qsTr("Снимок ноты"); color: "#e0e0ee"; font.family: lib.fontName; font.pixelSize: 13 }
+                    Text { textFormat: Text.PlainText; id: shotTxt; anchors.centerIn: parent; text: qsTr("Снимок ноты"); color: "#e0e0ee"; font.family: lib.fontName; font.pixelSize: 13 }
                     MouseArea { id: sm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                         onClicked: { player.shotOwn(); words.forceActiveFocus() } }
                 }
@@ -961,7 +961,7 @@ Item {
                     }
                 }
                 Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; wrapMode: Text.Wrap; color: "#9a9aac"; font.family: lib.fontName; font.pixelSize: 12
-                    width: parent.width - parent.spacing - (shotImg.visible ? shotImg.width : st.implicitWidth + 24)
+                    width: parent.width - parent.spacing - (shotImg.visible ? shotImg.width : shotTxt.implicitWidth + 24)
                     text: shotImg.visible ? qsTr("Глянь, нет ли на снимке личного: имени, плейлистов. Сам он никуда не уходит.") : qsTr("или вставь свой: Ctrl+V либо перетащи в поле картинку") }
             }
             Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; color: "#9a9aac"; font.family: lib.fontName; font.pixelSize: 12
@@ -1086,7 +1086,7 @@ Item {
             readonly property real textX: browser.rowPics ? 122 : 74        // откуда начинается название
             width: tracks.rowW + (tinted ? lib.slack : 0)      // тянется только там, где видна подложка
             readonly property bool tinted: playing || focused || rm.containsMouse
-            height: words ? 58 : browser.rowPics ? 50 : 44
+            height: trow.words ? 58 : browser.rowPics ? 50 : 44
             radius: 8 * player.roundCard
             readonly property real calm: tracks.rowW - textX - 90      // место под надписи (см. calmW)
             readonly property bool focused: ListView.isCurrentItem && tracks.activeFocus

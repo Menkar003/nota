@@ -12,6 +12,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -37,6 +38,7 @@ from .. import kind as KIND
 from ..kind import CONFIG as CONF_DIR, MODES, NAME
 from .. import i18n
 from ..i18n import T
+from .. import report
 
 CONFIG = CONF_DIR / "config.json"
 QT_CONFIG = CONFIG.with_name("qt.json")     # своё: чтобы не мешать консольной nota
@@ -707,6 +709,7 @@ class Player(QObject):
             try:
                 mode, backdrop = self.index.instr_mode(idx), self.index.instr_backdrop(idx)
             except Exception:
+                report.oops("вид инструментов")
                 mode, backdrop = "band", ""
             self.scene.set(data, "mc" if mode == "mc" else "band", backdrop)
             self.scene.fx = {}
@@ -1065,6 +1068,7 @@ class Player(QObject):
         try:
             wave = json.loads(f.read_text())
         except Exception:
+            report.oops("волна из кэша")
             wave = []
         self._wave = wave
         self.waveChanged.emit()
@@ -1143,7 +1147,7 @@ class Player(QObject):
         try:
             data = small.read_bytes() if small.exists() else self.index.cover_for_track(idx)
         except Exception:
-            pass
+            report.oops("обложка песни")
         if data:
             try:
                 pic = Image.open(io.BytesIO(data))
@@ -1168,6 +1172,7 @@ class Player(QObject):
                 accent = cover_accent(pic)
                 back = cover_backdrop(pic, accent)
             except Exception:
+                report.oops("картинка обложки")
                 if accent is None:
                     data = None
         if data:
@@ -1186,6 +1191,7 @@ class Player(QObject):
             try:
                 got = self._make_cover(idx)
             except Exception:
+                report.oops("обложка для показа")
                 got = (None, None, None, QImage())
             self._coverReady.emit(gen, got)
         for i in near:                    # следующая и прошлая — заранее, чтобы менялись сразу
@@ -1194,7 +1200,7 @@ class Player(QObject):
             try:
                 self._make_cover(i)
             except Exception:
-                pass
+                report.oops("обложка соседней песни")
 
     def _on_cover(self, gen, res):
         if gen != self.gen:
@@ -1272,6 +1278,7 @@ class Player(QObject):
         try:
             res = lyr.find(tr.uid, tr.artist or tr.album_artist, tr.title, tr.album, tr.duration, online)
         except Exception:
+            report.oops("текст песни")
             res = None
         ask = online and not (res and (res.instrumental or res.tag not in ("", "low")))      # точного времени букв ещё нет
         if ask and res:
@@ -1322,13 +1329,12 @@ class Player(QObject):
         tr = self.tracks[self.order[self.opos]]
         key = tr.uid, lyr.better
         yt = isinstance(tr, ytm.YtTrack)
-        if key in self._syncTried or yt and not self.lyrics.rough:       # у песен YouTube голос слушает только «Точнее»
+        if key in self._syncTried or yt and tr.duration > 1200:       # часовые записи с YouTube не слушаем: долго и много памяти
             return
         self._syncTried.add(key)
         had, tagged = self.lyrics.synced, bool(self.lyrics.tag)
-        steps = [TOCHNEE, tr.uid] if self.lyrics.rough else None, None if tagged else [LYRSYNC, "files", tr.uid]
-        if yt:
-            steps = [TOCHNEE, "yt", json.dumps(tr.dump(), ensure_ascii=False)],
+        song = ["yt", json.dumps(tr.dump(), ensure_ascii=False)] if yt else [tr.uid]
+        steps = [TOCHNEE, *song] if self.lyrics.rough else None, None if tagged else [LYRSYNC, *song] if yt else [LYRSYNC, "files", *song]
         self._stop_sync()
         if not had:
             self._toast = T("текст без времени строк — ищу его в голосе (~30 с)…")
@@ -1336,11 +1342,17 @@ class Player(QObject):
 
         def step(cmd):
             try:
-                proc = subprocess.Popen([str(x) for x in cmd], stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.DEVNULL, start_new_session=True)
-                self._syncProc = proc
-                proc.wait(timeout=900)
-            except Exception:
+                with tempfile.TemporaryFile() as err:
+                    proc = subprocess.Popen([str(x) for x in cmd], stdout=subprocess.DEVNULL, stderr=err, start_new_session=True)
+                    self._syncProc = proc
+                    code = proc.wait(timeout=900)
+                    if code == 3:                    # открыта игра: в другой раз
+                        self._syncTried.discard(key)
+                    elif code > 0:                   # меньше нуля — сами остановили: песню сменили
+                        err.seek(max(0, err.seek(0, 2) - 600))
+                        print("nota: разбор голоса:", Path(cmd[0]).name, tr.uid, "код", code, err.read().decode("utf-8", "replace").strip()[-400:])
+            except Exception as e:  # noqa: BLE001
+                print("nota: разбор голоса:", type(e).__name__, str(e)[:200])
                 return None
             finally:
                 if self._syncProc is not None and self._syncProc.poll() is not None:
@@ -1350,6 +1362,7 @@ class Player(QObject):
             try:
                 return lyr.find(tr.uid, tr.artist or tr.album_artist, tr.title, tr.album, tr.duration, False)
             except Exception:
+                report.oops("текст после разбора голоса")
                 return None
 
         def work():
@@ -2247,7 +2260,7 @@ class Player(QObject):
             if self.index.instr_mode(i) == "mc":
                 return 9
         except Exception:
-            pass
+            report.oops("жанр для перехода")
         if kind == "winter" or re.search(r"black metal|dsbm|depressive", g):
             return 6
         if re.search(r"death|grind|brutal|slam", g):
@@ -2336,6 +2349,7 @@ class Player(QObject):
         try:
             d = json.loads(QT_CONFIG.read_text())
         except Exception:
+            report.oops("настройки")
             d = {}
         d = d if isinstance(d, dict) else {}
         d.update(upd)
@@ -2349,7 +2363,7 @@ class Player(QObject):
             if self._reported and any(u.fileName() == self._reported for u in QGuiApplication.clipboard().mimeData().urls()):
                 QGuiApplication.clipboard().clear()
         except Exception:  # noqa: BLE001
-            pass
+            report.oops("буфер обмена после репорта")
         self._stop_sync()
         self._save({"volume": int(self._volume + 0.5), "look": self._look})
         self.timer.stop()

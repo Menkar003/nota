@@ -25,6 +25,7 @@ from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
 from .kind import NAME
+from . import report
 
 ROOT = Path(__file__).resolve().parent.parent
 SEP_PY = ROOT / ".sep" / "bin" / "python"
@@ -150,6 +151,7 @@ class Analyzer:
                     try:
                         self._start()
                     except Exception:
+                        report.oops("запуск разбора инструментов")
                         self.failed.add(tr.uid)
                         continue
                 dst = _key(tr.uid, tr.path)
@@ -160,6 +162,7 @@ class Analyzer:
                     self.proc.stdin.flush()
                     self.inflight[tr.uid] = tr
                 except Exception:
+                    report.oops("задание разбору инструментов")
                     self.proc = None
                     self.queue.insert(0, tr)
                     break
@@ -183,7 +186,7 @@ class Analyzer:
                 try:
                     self.on_done(uid)
                 except Exception:
-                    pass
+                    report.oops("готовый разбор инструментов")
             self._pump()
         # процесс закончился: что было в работе — вернуть в очередь (если не закрывали сами)
         with self.lock:
@@ -277,7 +280,7 @@ class Scene:
                 try:
                     self.env[k] = base64.b64decode(v)
                 except Exception:
-                    pass
+                    report.oops("громкости инструментов")
         self.mode = self.want
         if self.want == "auto":
             sh = (data or {}).get("share") or {}

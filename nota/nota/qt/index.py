@@ -4,6 +4,7 @@ self.tracks — всё, что видели за сеанс; self.kept — то,
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import io
 import json
@@ -16,6 +17,7 @@ from .. import kind as KIND
 from ..kind import NAME
 from ..shelf import Shelf
 from ..i18n import T
+from .. import report
 
 THUMB_PX = 320
 THUMBS = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / NAME / "covers"
@@ -59,6 +61,7 @@ class Index(Shelf):
         tracks.sort(key=library.sort_key)
         new = Index(cfg)                  # в стороне: окно тем временем уже может играть песни с YouTube
         new.library_ready(tracks, dupes, kept_paths)
+        new.grid()                        # папки обложек найти здесь, в стороне, а не при первом открытии «Библиотеки»
         self._new = new
 
     def adopt(self):
@@ -172,6 +175,10 @@ class Index(Shelf):
         return out
 
     # ---------- сетка ----------
+    @functools.cached_property
+    def _cdirs(self) -> dict:
+        return {}
+
     def grid(self, artist=None, collection=None, editions_of=None, cur_album=None) -> list[dict]:
         """Плитки: исполнитель, коллекция, издания или всё сразу. key — что открыть, akey — чья обложка."""
         items = []
@@ -220,10 +227,17 @@ class Index(Shelf):
                     items.append(dict(key=("ed", g), akey=k0, title=title, sub=sub, playing=cur_album in eds,
                                       kind="editions"))
         for it in items:
-            idxs = self.albums[it["akey"]]
-            first = min((self.tracks[i] for i in idxs), key=library.album_track_key)
-            it["cdir"] = self.adir(first)
+            it["cdir"] = self._cover_dir(it["akey"])
         return items
+
+    def _cover_dir(self, akey) -> str:
+        """Папка, откуда обложка альбома (где его первая песня). Запоминается: сравнить имена всех файлов — 40 мс на каждое открытие."""
+        tracks = [self.tracks[i] for i in self.albums[akey]]
+        paths = [t.path for t in tracks]
+        got = self._cdirs.get(akey)
+        if not got or got[0] != paths:
+            got = self._cdirs[akey] = (paths, self.adir(min(tracks, key=library.album_track_key)))
+        return got[1]
 
     def album_tracks(self, akey) -> list[int]:
         return sorted(self.albums[akey], key=lambda i: library.album_track_key(self.tracks[i]))
@@ -270,6 +284,7 @@ class Index(Shelf):
         try:
             img = Image.open(io.BytesIO(data)).convert("RGB")
         except Exception:
+            report.oops("картинка обложки (маленькая)")
             return None
         w, h = img.size
         s = min(w, h)
@@ -291,6 +306,7 @@ class YtIndex(Index):
         try:
             rows = json.loads(FILE.read_text())["tracks"]
         except Exception:
+            report.oops("список песен")
             return
         for d in rows if isinstance(rows, list) else ():
             t = ytm.load_track(d)

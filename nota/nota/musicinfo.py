@@ -9,6 +9,7 @@ import math
 
 import numpy as np
 from .i18n import T
+from . import report
 
 KEY_NAMES = [T("до"), T("до♯"), T("ре"), T("ми♭"), T("ми"), T("фа"), T("фа♯"), T("соль"), T("ля♭"), T("ля"), T("си♭"), T("си")]
 # профили Крумхансла–Кесслера: насколько каждая ступень «своя» в мажоре и миноре
@@ -105,7 +106,7 @@ def describe(data: dict | None) -> dict:
             out["bpm"], out["phase"] = float(t[0]), float(t[1])
         out["key"] = key_name(key(data))
     except Exception:
-        pass
+        report.oops("темп и тональность")
     return out
 
 
@@ -181,4 +182,5 @@ def vocals_env(data: dict | None) -> bytes | None:
     try:
         return base64.b64decode(data["env"]["vocals"]) if data and data.get("env", {}).get("vocals") else None
     except Exception:
+        report.oops("громкость голоса")
         return None

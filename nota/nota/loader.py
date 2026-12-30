@@ -39,6 +39,11 @@ class Failed(Exception):
         self.said = said
 
 
+def robot(e) -> bool:
+    """YouTube не пускает без аккаунта: слишком много запросов с этого адреса."""
+    return bool(re.search(r"not a bot|Sign in to confirm you|\b429\b", str(e), re.I))
+
+
 # ---------------- половина ноты ----------------
 class Loader:
     def __init__(self):
@@ -86,10 +91,11 @@ class Loader:
             except OSError:
                 pass
 
-    def get(self, vid, kind, to="", alive=lambda: True, best="", have=False, cookie="", key=0, thrifty=False, began=None) -> dict:
+    def get(self, vid, kind, to="", alive=lambda: True, best="", have=False, cookie="", key=0, thrifty=False, began=None, spare=False) -> dict:
         """Скачать и вернуть {"format", "abr", "best", "formats", "said"}. best — куда положить звук Premium.
 
-        began получит {"began": адрес, "took", "height", …}, как только можно играть. Клип (picture) не кончается, пока alive()."""
+        began получит {"began": адрес, "took", "height", …}, как только можно играть. Клип (picture) не кончается, пока alive().
+        spare — есть ещё путь через аккаунт: на «ты не робот?» не перебирать остальные способы, а сразу сказать."""
         q: queue.Queue = queue.Queue()
         with self.lock:
             self._up()
@@ -97,7 +103,7 @@ class Loader:
             no = self.no
             self.asked[no] = q
             try:
-                self._send(dict(id=no, vid=vid, kind=kind, to=str(to), best=str(best), have=have, cookie=cookie, key=key, thrifty=thrifty))
+                self._send(dict(id=no, vid=vid, kind=kind, to=str(to), best=str(best), have=have, cookie=cookie, key=key, thrifty=thrifty, spare=spare))
             except OSError:
                 self.asked.pop(no, None)
                 raise Failed("загрузчик закрылся") from None
@@ -116,6 +122,9 @@ class Loader:
                     raise Dropped from None
                 if "error" in d:
                     raise Failed(d["error"], d.get("said", ""))
+                if "again" in d:
+                    print(f"nota: {vid}: YouTube закрыл ссылку ({d['again']}), беру новую")
+                    continue
                 if "began" in d:
                     if began:
                         began(d)
@@ -171,7 +180,7 @@ class Link:
 def _session(kind, cookie):
     import yt_dlp
     opts = dict(quiet=True, noprogress=True, noplaylist=True, logger=_Quiet(), socket_timeout=10, format=FORMATS[kind])
-    if kind in ("plain", "picture"):   # этот отвечает за полсекунды; обычный набор (wide) решает загадки и ждёт рекламу — секунд 7
+    if kind in ("plain", "picture") and not cookie:   # входа этот клиент не умеет; этот отвечает за полсекунды; обычный набор (wide) решает загадки и ждёт рекламу — секунд 7
         opts["extractor_args"] = {"youtube": {"player_client": ["visionos"]}}
     elif kind == "rich":
         opts["extractor_args"] = {"youtube": {"player_client": ["web_music", "default"]}}
@@ -294,6 +303,8 @@ def _race(job, alive):
                 _answer = min(5.0, took) if job["kind"] == "plain" and took > 0.1 else _answer      # 0 — ссылка была про запас
                 return got
             out, err = out - 1, e
+            if job.get("spare") and robot(e):
+                raise e
             if not ways and not out:
                 raise err
     finally:
@@ -441,6 +452,8 @@ def _grab(job, alive, say, server) -> dict:
                 if time.monotonic() - last > (60 if flow else 12) or (flow is None and not net):
                     raise
                 fails += 1
+                if isinstance(e, HTTPError):
+                    say(again=e.status)
                 if isinstance(e, HTTPError) or fails > 2:
                     info = None                           # сеанс не возвращаем: на нём не вышло
                 if fails > 1:

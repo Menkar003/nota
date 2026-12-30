@@ -20,6 +20,7 @@ from .net import fetch_json
 
 import mutagen
 from .kind import NAME
+from . import report
 
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / NAME / "lyrics"
 MISS_RETRY = 7 * 24 * 3600  # «не нашлось» переспрашиваем через неделю
@@ -114,6 +115,7 @@ def from_file(path: str) -> Lyrics | None:
     try:
         f = mutagen.File(path)
     except Exception:
+        report.oops("текст в тегах")
         return None
     if f is None or f.tags is None:
         return None
@@ -162,6 +164,7 @@ def from_cache(path: str) -> tuple[bool, Lyrics | None]:
             return True, Lyrics([], False, "lrclib", instrumental=True)
         return True, _make(d.get("synced") or d.get("plain") or "", "lrclib")
     except Exception:  # noqa: BLE001 — записи нет или она испорчена: спросить заново
+        report.oops("текст из кэша")
         return False, None
 
 
@@ -342,7 +345,7 @@ def fetch(path: str, artist: str, title: str, album: str, duration: float) -> Ly
         try:                                    # вторая база: только со временем строк и для того же текста
             found = _netease(artist, title, duration, (found or {}).get("plainLyrics")) or found
         except Exception:  # noqa: BLE001
-            pass
+            report.oops("NetEase")
     try:                                        # в кэш — только то, что разбирается, иначе ошибка осталась бы навсегда
         ly = _make(found.get("syncedLyrics") or found.get("plainLyrics") or "", "lrclib") if found else None
         no_voice = bool(found) and is_instrumental_name(found.get("trackName") or "", found.get("albumName") or "")
@@ -374,6 +377,7 @@ def find_yt(uid: str, artist: str, title: str, album: str, duration: float, onli
     try:
         text, timed = ytm.lyrics(uid[3:]) or ("", False)
     except Exception:  # noqa: BLE001
+        report.oops("текст YouTube")
         text, timed = "", False
     if not timed:
         net = fetch(uid, artist.split(", ")[0], title, album, duration)
@@ -487,5 +491,6 @@ def with_auto(path: str, ly: Lyrics | None) -> Lyrics | None:
         from . import lyrsync
         got = lyrsync.load(path, [t for _, t in ly.lines])
     except Exception:
+        report.oops("старая сверка текста")
         got = None
     return Lyrics(got, True, "auto") if got else ly

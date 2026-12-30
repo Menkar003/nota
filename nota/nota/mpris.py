@@ -9,6 +9,7 @@ from dbus_fast import Variant
 from dbus_fast.aio import MessageBus
 from dbus_fast.service import PropertyAccess, ServiceInterface, dbus_property, method, signal
 from . import kind
+from . import report
 
 ART = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / kind.NAME / "mpris-art"
 NAME = "org.mpris.MediaPlayer2.nota"
@@ -208,6 +209,7 @@ class Mpris:
             self.bus.export(PATH, self.player)
             await self.bus.request_name(NAME)
         except Exception:
+            report.oops("кнопки медиа (MPRIS)")
             self.bus = None  # нет сессионной шины (например, в тестах) — просто без MPRIS
 
     def _changed(self, props: dict):
@@ -215,7 +217,7 @@ class Mpris:
             try:
                 self.player.emit_properties_changed(props)
             except Exception:
-                pass
+                report.oops("MPRIS: сведения")
 
     def track_changed(self, idx: int, cover: bytes | None):
         """Новый трек: название, исполнитель, альбом, длина и обложка (файлом, по ссылке file://)."""
@@ -278,7 +280,7 @@ class Mpris:
             try:
                 self.player.Seeked()
             except Exception:
-                pass
+                report.oops("MPRIS: перемотка")
 
     def stop(self):
         if self.bus:
