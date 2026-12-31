@@ -16,7 +16,7 @@ FocusScope {
     property bool effects: false                     // поверх открыт выбор эффектов визуализатора
     signal closed
     signal keyPressed(var e)
-    function open() { before = player.look; parts = custom; samples = browser.samples(); browser.askLinks(); player.loadIcons(); shown = true; pull(); flick.contentY = 0; forceActiveFocus() }
+    function open() { before = player.look; parts = custom; samples = browser.samples(); browser.askLinks(); player.loadIcons(); player.shared.count(); shown = true; pull(); flick.contentY = 0; forceActiveFocus() }
     function close() { if (!shown) return; shown = false; effects = false; closed() }
     visible: opacity > 0
     enabled: shown
@@ -77,7 +77,7 @@ FocusScope {
     // ---------- детали ----------
     component Label: Text { textFormat: Text.PlainText; color: "#ececf4"; font.family: box.fontName; font.pixelSize: 14; elide: Text.ElideRight }
     component Note: Label { color: "#9a9aac"; font.pixelSize: 13 }
-    component Title: Label { font.pixelSize: 17; font.bold: true; topPadding: 16 }
+    component Title: Label { width: parent ? parent.width : implicitWidth; wrapMode: Text.Wrap; font.pixelSize: 17; font.bold: true; topPadding: 16 }
     component Card: Rectangle {                      // выбор, внутри нарисован пример
         id: card
         property bool on
@@ -102,6 +102,22 @@ FocusScope {
         opacity: enabled ? 1 : 0.4
         Label { id: bl; anchors.centerIn: parent; text: btn.label; font.weight: Font.DemiBold }
         MouseArea { id: bm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: btn.clicked() }
+    }
+    component Switch: Item {                         // да / нет
+        id: sw
+        property bool on
+        property string label
+        signal clicked
+        width: parent.width; height: Math.max(36, swl.implicitHeight + 8)
+        Label { id: swl; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 60; wrapMode: Text.Wrap; text: sw.label; font.weight: Font.DemiBold }
+        Rectangle {
+            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+            width: 44; height: 24; radius: 12
+            color: sw.on ? box.accent : swm.containsMouse ? "#38ffffff" : "#24ffffff"
+            Behavior on color { ColorAnimation { duration: 140 } }
+            Rectangle { y: 3; x: sw.on ? 23 : 3; width: 18; height: 18; radius: 9; color: "#ffffff"; Behavior on x { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } } }
+        }
+        MouseArea { id: swm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: sw.clicked() }
     }
     component Slide: Item {
         id: sl
@@ -485,6 +501,30 @@ FocusScope {
                 Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Каждая песня считается один раз, когда открываешь её в zen: на обычном процессоре 1–3 минуты, нужно 3,5 ГБ свободной памяти. Видеокарта не нужна. Пока открыта игра, ничего не считается. На диске ИИ занимает 2,3 ГБ.") }
                 Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Если времени слов нет нигде, буквы идут примерно, по длине строки. По буквам или целой строкой — переключает клавиша K в zen.") }
                 Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Модели: MMS (Meta, лицензия CC BY-NC 4.0, только для некоммерческого использования) и Demucs (Meta, MIT). Качаются прямо у авторов.") }
+            }
+
+            Title { visible: player.shared.possible; text: qsTr("Общее время слов") }
+            Column {                                 // готовое время от других и своё — другим; всё только с согласия
+                objectName: "shareBox"
+                readonly property var sh: player.shared
+                visible: sh.possible
+                width: parent.width; spacing: parent.spacing
+                id: shareCol
+                Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Если песню уже разобрал ИИ у кого-то другого, время слов можно взять готовым: сразу и без нагрузки на компьютер. Пока оба выключателя выключены, нота к этому серверу не обращается.") }
+                Switch { objectName: "shareTake"; label: qsTr("Брать готовое время"); on: shareCol.sh.taking; onClicked: shareCol.sh.setTaking(!shareCol.sh.taking) }
+                Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Когда открываешь песню в zen и времени слов для неё нет, на сервер уходят 4 знака из 64 от отпечатка её текста. По ним не узнать точно, что ты слушаешь.") }
+                Switch { objectName: "shareGive"; label: qsTr("Делиться своим"); on: shareCol.sh.giving; onClicked: shareCol.sh.setGiving(!shareCol.sh.giving) }
+                Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Уходят время каждой буквы, длина песни и отпечаток текста. Не уходят сама песня, её название, исполнитель, текст и твоё имя. Но если текст песни известен, по отпечатку можно понять, что это за песня.") }
+                Flow {
+                    width: parent.width; spacing: 10
+                    Btn { objectName: "shareOld"; visible: shareCol.sh.giving && shareCol.sh.old > 0; label: qsTr("Отдать старые (%1)").arg(shareCol.sh.old); onClicked: shareCol.sh.giveOld() }
+                    Btn { objectName: "shareWipe"; visible: shareCol.sh.sent + shareCol.sh.waiting > 0 && shareCol.sh.wiping === 0; label: qsTr("Убрать с сервера"); onClicked: shareCol.sh.wipe() }
+                    Btn { objectName: "shareWrong"; visible: player.timeTaken; label: qsTr("Время неверное"); onClicked: shareCol.sh.wrong() }
+                }
+                Note { objectName: "shareText"; visible: text !== ""; width: parent.width; wrapMode: Text.Wrap; color: "#ececf4"
+                    text: shareCol.sh.wiping > 0 ? qsTr("Удаляю с сервера, осталось: %1").arg(shareCol.sh.wiping)
+                        : shareCol.sh.sent + shareCol.sh.waiting > 0 ? qsTr("Отправлено: %1, ждёт отправки: %2").arg(shareCol.sh.sent).arg(shareCol.sh.waiting) : "" }
+                Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Сервер ноты стоит у Cloudflare: она, как любой сайт, видит адрес твоей сети, а сервер ноты его не записывает. Удалённое ещё до 7 дней может лежать в резервных копиях.") }
             }
 
             Title { text: qsTr("Значок") }

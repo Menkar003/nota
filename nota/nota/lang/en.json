@@ -544,5 +544,19 @@
 "этой ноте нужен свежий архив: скачай его на github.com/Menkar003/nota": "this version needs a fresh archive: get it at github.com/Menkar003/nota",
 "▦ коллекция": "▦ collection",
 "▶  Играть": "▶  Play",
-"❐ издания": "❐ editions"
+"❐ издания": "❐ editions",
+"Общее время слов": "Shared word timing",
+"Если песню уже разобрал ИИ у кого-то другого, время слов можно взять готовым: сразу и без нагрузки на компьютер. Пока оба выключателя выключены, нота к этому серверу не обращается.": "If someone else's AI has already worked out a song, its word timing can be taken ready-made: at once and with no load on your computer. While both switches are off, nota never contacts this server.",
+"Брать готовое время": "Use ready-made timing",
+"Когда открываешь песню в zen и времени слов для неё нет, на сервер уходят 4 знака из 64 от отпечатка её текста. По ним не узнать точно, что ты слушаешь.": "When you open a song in zen and it has no word timing, 4 of the 64 characters of its lyrics fingerprint go to the server. They are not enough to tell exactly what you are listening to.",
+"Делиться своим": "Share yours",
+"Уходят время каждой буквы, длина песни и отпечаток текста. Не уходят сама песня, её название, исполнитель, текст и твоё имя. Но если текст песни известен, по отпечатку можно понять, что это за песня.": "What is sent: the time of every letter, the song length and the lyrics fingerprint. What is not: the song itself, its title, artist, lyrics or your name. But if a song's lyrics are known, the fingerprint can reveal which song it is.",
+"Отдать старые (%1)": "Share earlier ones (%1)",
+"Убрать с сервера": "Remove mine",
+"Время неверное": "Wrong timing",
+"Удаляю с сервера, осталось: %1": "Deleting from the server, left: %1",
+"Отправлено: %1, ждёт отправки: %2": "Sent: %1, waiting to be sent: %2",
+"Сервер ноты стоит у Cloudflare: она, как любой сайт, видит адрес твоей сети, а сервер ноты его не записывает. Удалённое ещё до 7 дней может лежать в резервных копиях.": "nota's server runs on Cloudflare, which, like any website, sees your network address; nota's server does not record it. Deleted data may stay in backups for up to 7 days.",
+"время слов этой песни, может быть, уже есть у других: «Настройки» → «Общее время слов»": "others may already have word timing for this song: “Settings” → “Shared word timing”",
+"убрал это время слов, больше его не возьму": "removed this word timing, it won't be used again"
 }

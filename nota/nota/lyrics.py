@@ -41,6 +41,7 @@ class Lyrics:
     asking: bool = False        # время слов ещё спрашивают у сайта
     rough: bool = False         # «Точнее» включено, а эту песню w2v-bert ещё не слушал
     half: bool = False          # сайт дал время строк, но не букв, а обычный разбор эту песню ещё не слушал
+    srv: bool = False           # время пришло готовым с общего сервера (nota/share.py)
 
     def unheard(self) -> bool:
         """Есть что искать в голосе."""
@@ -490,7 +491,7 @@ def with_align(path: str, ly: Lyrics | None) -> Lyrics | None:
             lines.append((good["times"][k], s.strip())); chars.append(good["chars"][k]); k += 1
         elif keep_gaps and ly.synced:
             lines.append((max(t + good["shift"], lines[-1][0] if lines else 0.0), "")); chars.append([])
-    return Lyrics(lines, True, ly.source if ly.source in ("heard", "version") else "align", chars=chars, tag=good["verdict"])
+    return Lyrics(lines, True, ly.source if ly.source in ("heard", "version") else "align", chars=chars, tag=good["verdict"], srv=bool(good.get("srv")))
 
 
 def with_auto(path: str, ly: Lyrics | None) -> Lyrics | None:

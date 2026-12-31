@@ -100,6 +100,8 @@ Word timing comes from [Better Lyrics](https://better-lyrics.boidu.dev/) and LRC
 
 For songs that aren't there, nota can time the words itself: “Settings” → “Word timing” → “Download the AI” (1.6 GB, optional). It listens to the song on your processor and sends it nowhere. The models are downloaded from their authors: [MMS](https://github.com/facebookresearch/fairseq/tree/main/examples/mms) (Meta, CC BY-NC 4.0, non-commercial use only) and [Demucs](https://github.com/adefossez/demucs) (MIT).
 
+If the AI has already timed a song for someone else, you can take that timing ready-made and share yours: “Settings” → “Shared word timing”. Both switches start off, and while they are off nota never contacts this server. What is sent: the timing of the letters, the length of the song and a fingerprint of the lyrics; the song itself, its title, artist and lyrics are not sent. If the lyrics are publicly known, though, the fingerprint can reveal which song it is. You can remove yours in the same place.
+
 Some visualizer effects are adapted from [lostjared/shaders](https://github.com/lostjared/shaders) by Jared Bruni ([MIT](licenses/lostjared-shaders-MIT.txt)).
 
 ---

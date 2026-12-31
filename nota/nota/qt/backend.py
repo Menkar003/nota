@@ -31,6 +31,7 @@ from .. import icons, library, lyrics as lyr, manual, musicinfo, words as wordti
 from .. import instruments as ins
 from ..spectrum import RATE, Spectrum
 from . import session
+from .shared import Shared
 from .mpv import Mpv
 from .items import canvas_image
 from .index import Index, make as make_index
@@ -333,6 +334,7 @@ class Player(QObject):
         self._earProc = None           # nota/ear.py: разбор на процессоре, при смене песни досчитывает до конца
         self._earLock = threading.Lock()
         self._ear = earsetup.Setup(self._earMoved.emit)
+        self._shared = Shared(self)
         self._earMoved.connect(self._ear_moved)
         self._sceneOn = True
         self._status = T("загружаю…")
@@ -1325,7 +1327,9 @@ class Player(QObject):
         self.lyricsChanged.emit()
 
     def _auto_sync(self, gen):
-        """Текст ещё не сверен с голосом → в фоне tools/align.sh, потом текст перечитывается."""
+        """Текст ещё не сверен с голосом → готовое время с сервера (если разрешили), потом в фоне tools/align.sh, и текст перечитывается."""
+        if self.opos >= 0 and self._shared.first(gen):
+            return
         if not self.cfg.get("auto_sync", True) or self.opos < 0:
             return
         if not LYRSYNC.exists():
@@ -1356,6 +1360,8 @@ class Player(QObject):
                     elif code > 0:                   # меньше нуля — сами остановили: песню сменили
                         err.seek(max(0, err.seek(0, 2) - 600))
                         print("nota: разбор голоса:", Path(cmd[0]).name, tr.uid, "код", code, err.read().decode("utf-8", "replace").strip()[-400:])
+                    if code == 0:
+                        self._shared.made(tr)
             except Exception as e:  # noqa: BLE001
                 print("nota: разбор голоса:", type(e).__name__, str(e)[:200])
                 return None
@@ -1436,6 +1442,7 @@ class Player(QObject):
                         err.seek(max(0, err.seek(0, 2) - 600))
                         print("nota: разбор голоса:", tr.uid, "код", code, err.read().decode("utf-8", "replace").strip()[-400:])
                         return
+                self._shared.made(tr)
                 res = lyr.find(*who, False) if gen == self.gen else None
             except Exception:  # noqa: BLE001
                 report.oops("разбор голоса")
@@ -1456,6 +1463,11 @@ class Player(QObject):
             if self._page == "zen" and self.lyrics and self.lyrics.lines and self.lyrics.unheard() and not self.lyrics.asking:
                 self._auto_sync(self.gen)
 
+    def ownAi(self) -> bool:
+        """Время слов ищет сам этот компьютер."""
+        return LYRSYNC.exists() or earsetup.ready()
+
+    shared = Property(QObject, lambda self: self._shared, constant=True)
     canEar = Property(bool, lambda self: not LYRSYNC.exists() and earsetup.possible(), constant=True)
     earReady = Property(bool, lambda self: earsetup.ready(), notify=earChanged)
     earState = Property(str, lambda self: self._ear.state, notify=earChanged)       # "", work, error
@@ -1739,6 +1751,7 @@ class Player(QObject):
     bg = prop(str, "bg", coverChanged)
     lines = prop(list, "lines", lyricsChanged)
     synced = prop(bool, "synced", lyricsChanged)
+    timeTaken = Property(bool, lambda self: bool(self.lyrics and self.lyrics.srv), notify=lyricsChanged)      # время слов — готовое с сервера
     lyrState = prop(str, "lyrState", lyricsChanged)
     letters = prop(bool, "letters", lyrModeChanged)
     canBetter = Property(bool, lambda self: all(x.exists() for x in (TOCHNEE, TOCHNEE.parents[1] / ".qwen/bin/python", Path.home() / ".cache/w2v-lyrics/model.safetensors")), constant=True)
@@ -2455,6 +2468,7 @@ class Player(QObject):
             report.oops("буфер обмена после репорта")
         self._stop_sync()
         self._ear.close()
+        self._shared.close()
         earsetup.kill(self._earProc)
         self._save({"volume": int(self._volume + 0.5), "look": self._look})
         self.timer.stop()
