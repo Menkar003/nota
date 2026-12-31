@@ -51,6 +51,10 @@ https://github.com/user-attachments/assets/e9432e82-22ef-4327-9a2a-078f0ca39c56
 <td valign="top"><img src="img/en/volna.webp" alt="Wave"><br><p align="center"><b>Zen, Wave</b>: three shapes, the cover can spin as a disc</p></td>
 <td valign="top"><img src="img/en/vizualizator.webp" alt="Visualizer"><br><p align="center"><b>Zen, visualizer</b></p></td>
 </tr>
+<tr>
+<td valign="top"><img src="img/en/plastinka.webp" alt="Vinyl"><br><p align="center"><b>Vinyl</b> slides out of the sleeve and spins</p></td>
+<td valign="top"><img src="img/en/cd.webp" alt="CD"><br><p align="center"><b>CD</b> instead of vinyl, if you like it better</p></td>
+</tr>
 </table>
 
 ### Make it yours

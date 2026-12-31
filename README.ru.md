@@ -51,6 +51,10 @@ https://github.com/user-attachments/assets/77685189-ca2d-4ba4-b04e-04b72c572b37
 <td valign="top"><img src="img/volna.webp" alt="Волна"><br><p align="center"><b>Zen, «Волна»</b>: три формы, обложка может крутиться диском</p></td>
 <td valign="top"><img src="img/vizualizator.webp" alt="Визуализатор"><br><p align="center"><b>Zen, визуализатор</b></p></td>
 </tr>
+<tr>
+<td valign="top"><img src="img/plastinka.webp" alt="Пластинка"><br><p align="center"><b>Пластинка</b> выезжает из обложки и крутится</p></td>
+<td valign="top"><img src="img/cd.webp" alt="CD"><br><p align="center"><b>CD</b> вместо пластинки, если он тебе ближе</p></td>
+</tr>
 </table>
 
 ### Под себя

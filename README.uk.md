@@ -51,6 +51,10 @@ https://github.com/user-attachments/assets/9b56e654-11b1-41bd-983d-8a93fb8c8c76
 <td valign="top"><img src="img/uk/volna.webp" alt="Хвиля"><br><p align="center"><b>Zen, «Хвиля»</b>: три форми, обкладинка може крутитися диском</p></td>
 <td valign="top"><img src="img/uk/vizualizator.webp" alt="Візуалізатор"><br><p align="center"><b>Zen, візуалізатор</b></p></td>
 </tr>
+<tr>
+<td valign="top"><img src="img/uk/plastinka.webp" alt="Платівка"><br><p align="center"><b>Платівка</b> виїжджає з обкладинки й крутиться</p></td>
+<td valign="top"><img src="img/uk/cd.webp" alt="CD"><br><p align="center"><b>CD</b> замість платівки, якщо він тобі ближчий</p></td>
+</tr>
 </table>
 
 ### Під себе
