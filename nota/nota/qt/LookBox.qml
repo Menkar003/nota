@@ -460,6 +460,33 @@ FocusScope {
                 Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Если времени слов нет нигде, буквы идут примерно, по длине строки. По буквам или целой строкой — переключает клавиша K в zen.") }
             }
 
+            Title { visible: player.canEar; text: qsTr("Время слов") }
+            Column {                                 // ИИ, который слушает песню: у кого его нет — скачать, у кого есть — удалить
+                objectName: "earBox"
+                visible: player.canEar
+                width: parent.width; spacing: parent.spacing
+                Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Слова загораются по буквам, вслед за голосом. Время каждого слова нота берёт из открытых баз Better Lyrics и LRCMux: им уходят только название песни, исполнитель, альбом и длина.") }
+                Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Если в базах песни нет, время слов может поставить ИИ: он слушает песню прямо на твоём компьютере и никуда её не отправляет.") }
+                Flow {
+                    width: parent.width
+                    spacing: 10
+                    Btn { objectName: "earGet"; visible: !player.earReady && player.earState !== "work"; label: qsTr("Скачать ИИ (1,6 ГБ)"); onClicked: player.earInstall() }
+                    Btn { objectName: "earStop"; visible: player.earState === "work"; label: qsTr("Отмена"); onClicked: player.earCancel() }
+                    Btn { objectName: "earDel"; visible: player.earReady && player.earState !== "work"; label: qsTr("Удалить ИИ"); onClicked: player.earRemove() }
+                    Label { objectName: "earText"; height: 36; verticalAlignment: Text.AlignVCenter; visible: text !== ""
+                        text: player.earState === "work" ? qsTr("Скачиваю: %1 %").arg(player.earPercent) : player.earReady ? qsTr("ИИ стоит") : "" }
+                }
+                Rectangle {                          // ход
+                    visible: player.earState === "work"
+                    width: parent.width; height: 6; radius: 3; color: "#18ffffff"
+                    Rectangle { width: parent.width * player.earPercent / 100; height: 6; radius: 3; color: box.accent }
+                }
+                Note { objectName: "earError"; visible: player.earState === "error"; color: "#ff9a9a"; width: parent.width; wrapMode: Text.Wrap; text: player.earError }
+                Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Каждая песня считается один раз, когда открываешь её в zen: на обычном процессоре 1–3 минуты, нужно 3,5 ГБ свободной памяти. Видеокарта не нужна. Пока открыта игра, ничего не считается. На диске ИИ занимает 2,3 ГБ.") }
+                Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Если времени слов нет нигде, буквы идут примерно, по длине строки. По буквам или целой строкой — переключает клавиша K в zen.") }
+                Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Модели: MMS (Meta, лицензия CC BY-NC 4.0, только для некоммерческого использования) и Demucs (Meta, MIT). Качаются прямо у авторов.") }
+            }
+
             Title { text: qsTr("Значок") }
             Grid {
                 id: iconGrid

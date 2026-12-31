@@ -38,7 +38,7 @@ from .. import kind as KIND
 from ..kind import CONFIG as CONF_DIR, MODES, NAME
 from .. import i18n
 from ..i18n import T
-from .. import report
+from .. import earsetup, report
 
 CONFIG = CONF_DIR / "config.json"
 QT_CONFIG = CONFIG.with_name("qt.json")     # своё: чтобы не мешать консольной nota
@@ -209,6 +209,8 @@ class Player(QObject):
     coverChanged = Signal()
     lyricsChanged = Signal()
     lyrModeChanged = Signal()
+    earChanged = Signal()
+    _earMoved = Signal()
     lineChanged = Signal()
     tick = Signal()
     infoChanged = Signal()
@@ -328,6 +330,10 @@ class Player(QObject):
         self._tapTimes = []
         self._syncProc = None          # tools/align.sh для текущей песни
         self._syncTried = set()        # за сеанс: не пробовать одну песню по кругу
+        self._earProc = None           # nota/ear.py: разбор на процессоре, при смене песни досчитывает до конца
+        self._earLock = threading.Lock()
+        self._ear = earsetup.Setup(self._earMoved.emit)
+        self._earMoved.connect(self._ear_moved)
         self._sceneOn = True
         self._status = T("загружаю…")
         self._toast = ""
@@ -1320,7 +1326,10 @@ class Player(QObject):
 
     def _auto_sync(self, gen):
         """Текст ещё не сверен с голосом → в фоне tools/align.sh, потом текст перечитывается."""
-        if not self.cfg.get("auto_sync", True) or self.opos < 0 or not LYRSYNC.exists():
+        if not self.cfg.get("auto_sync", True) or self.opos < 0:
+            return
+        if not LYRSYNC.exists():
+            self._ear_sync(gen)
             return
         tr = self.tracks[self.order[self.opos]]
         key = tr.uid, lyr.better
@@ -1381,6 +1390,90 @@ class Player(QObject):
                 elif res.tag == "shift":
                     self._toastLater.emit(gen, T("время текста было сдвинуто — поправил по голосу"))
         threading.Thread(target=work, daemon=True).start()
+
+    # ---------------- ИИ на процессоре (ear.py): у всех, кто его скачал ----------------
+    def _ear_sync(self, gen):
+        tr, ly = self.tracks[self.order[self.opos]], self.lyrics
+        key = tr.uid, False
+        if not earsetup.ready() or key in self._syncTried or (ly.tag and not ly.half) or tr.duration > 1200:
+            return
+        self._syncTried.add(key)
+        if not ly.synced:
+            self._toast = T("текст без времени строк — ищу его в голосе (1–3 минуты)…")
+            self.statusChanged.emit()
+        threading.Thread(target=self._ear_work, args=(gen, tr, key), daemon=True).start()
+
+    def _ear_work(self, gen, tr, key):
+        yt, who = isinstance(tr, ytm.YtTrack), (tr.uid, tr.artist or tr.album_artist, tr.title, tr.album, tr.duration)
+        till = time.time() + 300
+        while yt and not self.fetch.have(tr.vid) and gen == self.gen and time.time() < till:
+            time.sleep(1)                        # песня ещё качается
+        with self._earLock:                      # по одной: две сразу съели бы всю память
+            if gen != self.gen or yt and not self.fetch.have(tr.vid) or not earsetup.ready():      # пока ждали очереди, песню сменили
+                self._syncTried.discard(key)
+                return
+            try:
+                raw = (lyr.find_yt if yt else lyr.find_raw)(*who, online=False)
+                texts, ref = lyr.body(raw) if raw and raw.lines and not raw.instrumental else ([], None)
+                if len(texts) < 3:
+                    return
+                job = {"uid": tr.uid, "path": str(ytm.audio_file(tr.vid) if yt else tr.path), "start": tr.start or 0.0, "end": tr.end or 0.0,
+                       "texts": texts, "ref": ref}
+                with tempfile.TemporaryFile() as err, tempfile.TemporaryFile() as task:
+                    task.write(json.dumps(job).encode())
+                    task.seek(0)
+                    self._earProc = p = subprocess.Popen(earsetup.command(), env=earsetup.env(HF_HUB_OFFLINE="1"), stdin=task, stdout=subprocess.DEVNULL,
+                                                         stderr=err, start_new_session=True)
+                    try:
+                        code = p.wait(timeout=1800)
+                    except subprocess.TimeoutExpired:
+                        earsetup.kill(p)
+                        code = p.wait()
+                    if code == 3:                # открыта игра или мало памяти: в другой раз
+                        self._syncTried.discard(key)
+                        return
+                    if code:
+                        err.seek(max(0, err.seek(0, 2) - 600))
+                        print("nota: разбор голоса:", tr.uid, "код", code, err.read().decode("utf-8", "replace").strip()[-400:])
+                        return
+                res = lyr.find(*who, False) if gen == self.gen else None
+            except Exception:  # noqa: BLE001
+                report.oops("разбор голоса")
+                return
+            finally:
+                self._earProc = None
+        if res is not None and res.tag:
+            self._lyricsReady.emit(gen, res)
+            if res.tag == "low" and not res.synced:
+                self._toastLater.emit(gen, T("голос не разобрать — текст без подсветки (T — отметить строки самому)"))
+            elif res.tag == "shift":
+                self._toastLater.emit(gen, T("время текста было сдвинуто — поправил по голосу"))
+
+    def _ear_moved(self):
+        self.earChanged.emit()
+        if self._ear.state == "" and earsetup.ready():       # только что поставили
+            self.showToast(T("ИИ готов: время слов найдётся само, когда откроешь песню в zen"))
+            if self._page == "zen" and self.lyrics and self.lyrics.lines and self.lyrics.unheard() and not self.lyrics.asking:
+                self._auto_sync(self.gen)
+
+    canEar = Property(bool, lambda self: not LYRSYNC.exists() and earsetup.possible(), constant=True)
+    earReady = Property(bool, lambda self: earsetup.ready(), notify=earChanged)
+    earState = Property(str, lambda self: self._ear.state, notify=earChanged)       # "", work, error
+    earPercent = Property(int, lambda self: self._ear.percent, notify=earChanged)
+    earError = Property(str, lambda self: self._ear.error, notify=earChanged)
+
+    @Slot()
+    def earInstall(self):
+        self._ear.start()
+
+    @Slot()
+    def earCancel(self):
+        self._ear.cancel()
+
+    @Slot()
+    def earRemove(self):
+        earsetup.kill(self._earProc)
+        self._ear.remove()
 
     def _stop_sync(self):
         p = self._syncProc
@@ -2361,6 +2454,8 @@ class Player(QObject):
         except Exception:  # noqa: BLE001
             report.oops("буфер обмена после репорта")
         self._stop_sync()
+        self._ear.close()
+        earsetup.kill(self._earProc)
         self._save({"volume": int(self._volume + 0.5), "look": self._look})
         self.timer.stop()
         self.mpv.stop()

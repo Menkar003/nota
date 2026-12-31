@@ -98,6 +98,8 @@ nota — вільна програма: © 2026 Menkar003, [GPL-3.0](LICENSE). �
 
 Час слів дають [Better Lyrics](https://better-lyrics.boidu.dev/) і LRCMux (`api.lrcmux.dev`): нота надсилає туди виконавця, назву, альбом і довжину пісні.
 
+Для пісень, яких там немає, нота може поставити час слів сама: «Налаштування» → «Час слів» → «Завантажити ШІ» (1,6 ГБ, за бажанням). Він слухає пісню на твоєму процесорі й нікуди її не надсилає. Моделі завантажуються в самих авторів: [MMS](https://github.com/facebookresearch/fairseq/tree/main/examples/mms) (Meta, CC BY-NC 4.0, лише для некомерційного використання) і [Demucs](https://github.com/adefossez/demucs) (MIT).
+
 Частину ефектів візуалізатора взято з [lostjared/shaders](https://github.com/lostjared/shaders), автор Jared Bruni ([MIT](licenses/lostjared-shaders-MIT.txt)).
 
 ---

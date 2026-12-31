@@ -98,6 +98,8 @@ nota — свободная программа: © 2026 Menkar003, [GPL-3.0](LIC
 
 Время слов дают [Better Lyrics](https://better-lyrics.boidu.dev/) и LRCMux (`api.lrcmux.dev`): нота отправляет туда исполнителя, название, альбом и длину песни.
 
+Для песен, которых там нет, нота может поставить время слов сама: «Настройки» → «Время слов» → «Скачать ИИ» (1,6 ГБ, по желанию). Он слушает песню на твоём процессоре и никуда её не отправляет. Модели качаются у самих авторов: [MMS](https://github.com/facebookresearch/fairseq/tree/main/examples/mms) (Meta, CC BY-NC 4.0, только для некоммерческого использования) и [Demucs](https://github.com/adefossez/demucs) (MIT).
+
 Часть эффектов визуализатора взята из [lostjared/shaders](https://github.com/lostjared/shaders), автор Jared Bruni ([MIT](licenses/lostjared-shaders-MIT.txt)).
 
 ---

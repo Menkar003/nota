@@ -22,7 +22,7 @@ die() { printf '\033[1;31m%s\033[0m %s\n' "$(t 'Не вышло:' 'Не вийш
 if [ -e "$BIN" ] && [ "$(readlink "$BIN")" != "$APP/zapusk.sh" ]; then die "$(t "$BIN уже есть, и поставил его не я. Убери его и запусти ещё раз." "$BIN вже є, і поставив його не я. Прибери його й запусти ще раз." "$BIN already exists and wasn't put there by this installer. Move it away and run again.")"; fi
 if [ "${1:-}" = --udalit ] || [ "${1:-}" = --remove ]; then
 	[ -x "$BIN" ] && "$BIN" --links off >/dev/null 2>&1 || true
-	rm -rf "$APP" "$APP.novaya" "$APP.staraya" "$ROOT/znachok" "$ROOT/app" "$ROOT/ytdlp" "$ROOT/ytdlp.novaya"; rm -f "$BIN" "$DESK" "$LINKS" "$ICON"
+	rm -rf "$APP" "$APP.novaya" "$APP.staraya" "$ROOT/znachok" "$ROOT/app" "$ROOT/ytdlp" "$ROOT/ytdlp.novaya" "$ROOT/ii"; rm -f "$BIN" "$DESK" "$LINKS" "$ICON"
 	if [ "${2:-}" = --vsyo ] || [ "${2:-}" = --all ]; then rm -rf "$ROOT" "${XDG_CONFIG_HOME:-$HOME/.config}/$N" "${XDG_CACHE_HOME:-$HOME/.cache}/$N" "${XDG_STATE_HOME:-$HOME/.local/state}/$N"; fi
 	say "$(t "Нота удалена. Системные mpv и ffmpeg остались: ими могут пользоваться другие программы." "Ноту видалено. Системні mpv та ffmpeg залишились: ними можуть користуватися інші програми." "nota is removed. The system's mpv and ffmpeg stay: other apps may be using them.")"; exit 0
 fi
