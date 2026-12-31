@@ -101,6 +101,8 @@ Windows and macOS are not supported yet.
 
 nota is free software: © 2026 Menkar003, [GPL-3.0](LICENSE). Use it, change it, share it; if you share a changed version, keep its code open too.
 
+Lyrics come from [LRCLIB](https://lrclib.net/), NetEase Cloud Music and YouTube Music: to find them, nota sends the artist, title, album and length of the song there, for your own files too.
+
 Word timing comes from [Better Lyrics](https://better-lyrics.boidu.dev/) and LRCMux (`api.lrcmux.dev`): nota sends them the artist, title, album and length of the song.
 
 For songs that aren't there, nota can time the words itself: “Settings” → “Word timing” → “Download the AI” (1.6 GB, optional). It listens to the song on your processor and sends it nowhere. The models are downloaded from their authors: [MMS](https://github.com/facebookresearch/fairseq/tree/main/examples/mms) (Meta, CC BY-NC 4.0, non-commercial use only) and [Demucs](https://github.com/adefossez/demucs) (MIT).

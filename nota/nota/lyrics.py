@@ -25,6 +25,7 @@ from . import report
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / NAME / "lyrics"
 MISS_RETRY = 7 * 24 * 3600  # «не нашлось» переспрашиваем через неделю
 UA = "nota (music player)"
+MISS_V = 2                  # 2 — появился поиск текста в YouTube Music: прежние «не нашлось» переспросить
 better = False              # «Время слов: точнее» — разбор w2v-bert, где он есть, главнее обычного
 
 _TIME = re.compile(r"\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,6})?)\]")      # длина ограничена: число из 400 цифр роняло разбор
@@ -164,7 +165,7 @@ def from_cache(path: str) -> tuple[bool, Lyrics | None]:
     try:
         d = json.loads(f.read_text())
         if d.get("miss"):
-            return (time.time() - d.get("at", 0) < MISS_RETRY), None
+            return d.get("v") == MISS_V and time.time() - d.get("at", 0) < MISS_RETRY, None
         m = d.get("match") or {}
         if d.get("instrumental") or is_instrumental_name(m.get("track") or "", m.get("album") or ""):
             return True, Lyrics([], False, "lrclib", instrumental=True)
@@ -272,6 +273,23 @@ def _norm_text(t: str) -> str:
     return re.sub(r"[^\w]+", "", t.casefold().replace("ё", "е"))
 
 
+def _foreign(artist: str, title: str, body: str) -> bool:
+    """В NetEase под названием бывают слова другой песни. Сверяем с записями той же песни на lrclib любой длины:
+    ни с одной не сошлось — чужие. Сверить не с чем — верим."""
+    na, nt = _norm(artist), _norm(title)
+    a, known = _words(body), []
+    for r in _get("https://lrclib.net/api/search?" + urllib.parse.urlencode({"artist_name": artist, "track_name": _norm_title(title)})):
+        b = _words(r.get("plainLyrics") or "")
+        n = _norm(r.get("artistName", ""))
+        if len(b) > 4 and n and (n in na or na in n) and _norm(r.get("trackName", "")) == nt:
+            known.append(len(a & b) / max(min(len(a), len(b)), 1))
+    return bool(known) and max(known) < 0.4
+
+
+def _norm_title(t: str) -> str:
+    return re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", t or "").strip() or t
+
+
 def _netease(artist: str, title: str, duration: float, plain: str | None):
     """music.163.com — запасная база. Берём, только если совпали название, исполнитель, длина (±4 с) и,
     когда текст уже есть, сами слова. Отвечает в том же виде, что lrclib."""
@@ -291,8 +309,11 @@ def _netease(artist: str, title: str, duration: float, plain: str | None):
         txt = "\n".join(l for l in txt.split("\n") if not _CREDIT.match(_TIME.sub("", l)))
         lines, synced = parse(txt)
         body = [t for _, t in lines if t]
-        if not synced or len(body) < 5:
+        if len(body) < 5 or not synced and plain or not plain and _foreign(artist, title, " ".join(body)):
             return None
+        if not synced:
+            return {"plainLyrics": "\n".join(body), "artistName": s["artists"][0]["name"], "trackName": s["name"],
+                    "albumName": (s.get("album") or {}).get("name"), "duration": s["duration"] / 1000, "id": f"163:{s['id']}"}
         if plain:
             a, b = _words(plain), _words(" ".join(body))
             if not a or len(a & b) < 0.6 * max(len(a), len(b)):
@@ -359,7 +380,7 @@ def fetch(path: str, artist: str, title: str, album: str, duration: float) -> Ly
         print("nota: слова не разобрались:", type(e).__name__, str(e)[:120])
         found = None
     if not found:
-        f.write_text(json.dumps({"miss": True, "at": time.time()}))
+        f.write_text(json.dumps({"miss": True, "at": time.time(), "v": MISS_V}))
         return None
     d = {"synced": found.get("syncedLyrics"), "plain": found.get("plainLyrics"),
          "instrumental": bool(found.get("instrumental")), "at": time.time(),
@@ -380,19 +401,42 @@ def find_yt(uid: str, artist: str, title: str, album: str, duration: float, onli
     if cached or not online:
         return net
     from . import ytm
+    text, timed, failed = "", False, False
     try:
         text, timed = ytm.lyrics(uid[3:]) or ("", False)
     except Exception:  # noqa: BLE001
         report.oops("текст YouTube")
-        text, timed = "", False
+        failed = True
     if not timed:
         net = fetch(uid, artist.split(", ")[0], title, album, duration)
-        if net or not text:
+        if net:
             return net
+        if not text:
+            return None if net_error else _by_name(uid, artist.split(", ")[0], title, duration, failed)
+    return _keep(uid, text, timed, uid)
+
+
+def _keep(path: str, text: str, timed: bool, whose: str) -> Lyrics | None:
+    """Текст с YouTube — в кэш."""
     CACHE.mkdir(parents=True, exist_ok=True)
-    _cache_file(uid).write_text(json.dumps({"synced" if timed else "plain": text, "at": time.time(),
-                                            "match": {"id": uid}}, ensure_ascii=False))
+    _cache_file(path).write_text(json.dumps({"synced" if timed else "plain": text, "at": time.time(),
+                                             "match": {"id": whose}}, ensure_ascii=False))
     return _make(text, "youtube")
+
+
+def _by_name(path: str, artist: str, title: str, duration: float, failed=False) -> Lyrics | None:
+    """В базах нет: та же песня в YouTube Music. Не ответил — «не нашлось» не запоминаем, спросим в другой раз."""
+    from . import ytm
+    try:
+        got = ytm.lyrics_of(artist, _clean_title(title), duration, path[3:] if path.startswith("yt:") else "")
+        if got and (ly := _keep(path, got[0], got[1], "yt:" + got[2])):
+            return ly
+    except Exception:  # noqa: BLE001
+        report.oops("текст YouTube по названию")
+        failed = True
+    if failed:
+        _cache_file(path).unlink(missing_ok=True)
+    return None
 
 
 def find(path: str, artist: str, title: str, album: str, duration: float, online=True) -> Lyrics | None:
@@ -442,6 +486,8 @@ def find_raw(path: str, artist: str, title: str, album: str, duration: float, on
     cached, net = from_cache(path)
     if not cached and online:
         net = fetch(path, artist, title, album, duration)
+        if not net and not local and not net_error:
+            net = _by_name(path, artist, title, duration)
     if net and (net.synced or net.instrumental or not local):
         return net
     return local or net or from_extra(path)

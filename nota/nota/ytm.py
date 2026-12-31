@@ -181,7 +181,8 @@ def _connect(auth: tuple, language: str):
                     got = super()._send_get_request(url, params, True)
                     if "VISITOR_DATA" not in got.text:
                         return got
-                    _page.clear()
+                    for k in [k for k in _page if k != _NOBODY[0]]:
+                        del _page[k]
                     _page[auth[0]] = got
                 return _page[auth[0]]
 
@@ -218,6 +219,18 @@ def _api(language="en"):
     if language not in box[1]:
         box[1][language] = _connect(auth, language)
     return box[1][language]
+
+
+_NOBODY = (-1, None)           # гость рядом со вошедшим
+
+
+def _guest_api():
+    """Соединение без входа. Тексты ytmusicapi просит от имени телефона, а вход у нас браузерный: вошедшему YouTube отвечает на это «400»."""
+    if _auth[1] is None:
+        return _api()
+    if not hasattr(_local, "guest"):
+        _local.guest = _connect(_NOBODY, "en")
+    return _local.guest
 
 
 def _plain(q: str) -> str:
@@ -768,7 +781,7 @@ def renewed(old: dict, first: dict) -> dict | None:
 
 def lyrics(vid: str) -> tuple[str, bool] | None:
     """(текст, со временем ли строк): со временем — в виде LRC. Нет текста — None."""
-    api = _api()
+    api = _guest_api()
     page = api.get_watch_playlist(videoId=vid, limit=1).get("lyrics")
     got = api.get_lyrics(page, timestamps=True) if page else None
     if not got or not got.get("lyrics"):
@@ -780,6 +793,27 @@ def lyrics(vid: str) -> tuple[str, bool] | None:
         t = x.start_time / 1000
         rows.append(f"[{int(t // 60):02d}:{t % 60:05.2f}]{'' if x.text.strip() == '♪' else x.text.strip()}")
     return "\n".join(rows), True
+
+
+def lyrics_of(artist: str, title: str, duration: float, but="") -> tuple[str, bool, str] | None:
+    """Текст песни по названию — для файлов с диска и клипов: (текст, со временем ли, номер песни). Название, исполнитель и длина (±5 с) должны совпасть."""
+    from .lyrics import _norm, is_instrumental_name
+    want, who = _norm(title), _norm(artist)
+    if not want or not who or not duration or not (q := _plain(f"{artist} {title}")):
+        return None
+    left = 2
+    for d in _guest_api().search(q, filter="songs", limit=10)[:10]:
+        t = _track(d)
+        if not t or t.vid == but or _norm(t.title) != want or abs(t.duration - duration) > 5 or is_instrumental_name(t.title, t.album):
+            continue
+        if not any(n and (n == who or min(len(n), len(who)) > 3 and (n in who or who in n)) for n in map(_norm, t.artist.split(", "))):
+            continue
+        if got := lyrics(t.vid):
+            return *got, t.vid
+        left -= 1
+        if not left:
+            break
+    return None
 
 
 def _no_bars(data: bytes) -> bytes:
