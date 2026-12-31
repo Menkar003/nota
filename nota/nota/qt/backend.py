@@ -815,7 +815,7 @@ class Player(QObject):
         if self._pressed is None and not self._waiting:            # нажатую песню не задерживать
             vid = self._aheadQ.pop(0)
             self._aheadWas[vid] = now
-            self.fetch.look(vid)
+            self.fetch.look(vid, maybe=True)
         self._aheadT.start()
 
     def _on_began(self, vid, d):

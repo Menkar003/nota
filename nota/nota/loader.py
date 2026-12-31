@@ -23,6 +23,7 @@ FORMATS = {
     "picture": "bestvideo[height<=720][vcodec^=avc1][protocol=https]/bestvideo[height<=720][protocol=https]/bestvideo[height<=720]",
 }
 FORMATS["picture-wide"] = FORMATS["picture"]
+FORMATS["quick"] = FORMATS["rich"]
 CHUNK = 5 * 1024 ** 2              # делится на flow.BLOCK
 MOST = 3 * 1024 ** 3               # больше не бывает даже у часового клипа: не дать забить диск
 
@@ -82,12 +83,12 @@ class Loader:
         self.proc.stdin.write(json.dumps(d) + "\n")
         self.proc.stdin.flush()
 
-    def look(self, vid):
-        """Песню, похоже, сейчас нажмут: взять ссылку заранее."""
+    def look(self, vid, cookie="", key=0):
+        """Песню, похоже, сейчас нажмут: взять ссылку заранее. cookie — если без аккаунта не пускают."""
         with self.lock:
             try:
                 self._up()
-                self._send(dict(look=vid))
+                self._send(dict(look=vid, cookie=cookie, key=key))
             except OSError:
                 pass
 
@@ -160,10 +161,10 @@ class _Quiet:
 WAYS = {                           # на какой секунде какой способ пускать, если прежние молчат; не вышло — следующий сразу
     "plain": ((0, "plain"), (2, "plain"), (4, "wide")),
     "picture": ((0, "picture"), (3, "picture-wide")),
-    "rich": ((0, "rich"),),
+    "rich": ((0, "quick"), (3, "rich")),         # quick — 1,8 с, rich спрашивает два вида плеера и ещё их настройки — 4 с (31.12)
 }
 _free: dict = {}                   # (вид, вход) → свободные сеансы yt-dlp
-_links: dict = {}                  # ссылки про запас: видео → Link
+_links: dict = {}                  # ссылки про запас: (видео, вход) → Link
 LIFE = 1800                        # сколько секунд такая ссылка годится (сама она живёт часов шесть; закроют — возьмём новую)
 _guard = threading.Lock()
 _answer = 0.0                      # за сколько секунд пришла прошлая ссылка
@@ -182,6 +183,8 @@ def _session(kind, cookie):
     opts = dict(quiet=True, noprogress=True, noplaylist=True, logger=_Quiet(), socket_timeout=10, format=FORMATS[kind])
     if kind in ("plain", "picture") and not cookie:   # входа этот клиент не умеет; этот отвечает за полсекунды; обычный набор (wide) решает загадки и ждёт рекламу — секунд 7
         opts["extractor_args"] = {"youtube": {"player_client": ["visionos"]}}
+    elif kind == "quick":
+        opts["extractor_args"] = {"youtube": {"player_client": ["web_music"], "player_skip": ["configs"]}}
     elif kind == "rich":
         opts["extractor_args"] = {"youtube": {"player_client": ["web_music", "default"]}}
     ydl = yt_dlp.YoutubeDL(opts)
@@ -214,9 +217,9 @@ def _give(ydl):
 
 def _ask(vid, kind, key=0, cookie=""):
     """→ (сеанс, что ответил YouTube). Сеанс, на котором не вышло, больше не берётся."""
-    if kind == "plain":
+    if kind in ("plain", "quick"):
         with _guard:
-            link = _links.pop(vid, None)
+            link = _links.pop((vid, key), None)
         if link and time.monotonic() - link.born < LIFE and link.done.wait(12) and link.info:
             return link.ydl, link.info
     ydl = _take(kind, key, cookie)
@@ -242,22 +245,22 @@ def _opens(ydl, info) -> bool:
         return True
 
 
-def _ready_link(vid):
+def _ready_link(vid, key=0, cookie=""):
     """Взять ссылку заранее; качать — только если песню нажмут."""
     with _guard:
         now = time.monotonic()
         for v in [v for v, x in _links.items() if x.done.is_set() and now - x.born > LIFE]:
             del _links[v]
-        if vid in _links:
+        if (vid, key) in _links:
             return
         if len(_links) > 30:                         # самую старую — забыть
             if not (old := next((v for v, x in _links.items() if x.done.is_set()), None)):
                 return
             del _links[old]
-        link = _links[vid] = Link()
+        link = _links[vid, key] = Link()
     try:
         for _ in range(3):
-            ydl = _take("plain")
+            ydl = _take("quick" if cookie else "plain", key, cookie)
             info = ydl.extract_info("https://music.youtube.com/watch?v=" + vid, download=False)
             if _opens(ydl, info):
                 link.ydl, link.info = ydl, info
@@ -266,7 +269,7 @@ def _ready_link(vid):
             raise Failed("ссылка закрыта")
     except Exception:  # noqa: BLE001                # нажмут — попробует обычным путём
         with _guard:
-            _links.pop(vid, None)
+            _links.pop((vid, key), None)
     finally:
         link.done.set()
 
@@ -503,7 +506,7 @@ def main():
         if "drop" in d:
             dropped.add(d["drop"])
         elif "look" in d:
-            pool.submit(_ready_link, d["look"])
+            pool.submit(_ready_link, d["look"], d.get("key") or 0, d.get("cookie") or "")
         else:
             pool.submit(run, d)
     os._exit(0)

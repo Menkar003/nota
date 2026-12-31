@@ -843,7 +843,7 @@ for _k in ("no_proxy", "NO_PROXY"):        # звук и клип плееры �
 LOADER = Loader()              # yt-dlp живёт в отдельном процессе
 
 
-_shut = [0.0]                  # до какого времени YouTube не пускает без аккаунта
+_shut = [0.0, 0]               # до какого времени YouTube не пускает без аккаунта; сколько раз подряд отказал
 
 
 def _no_login_ok() -> bool:
@@ -855,8 +855,11 @@ def _shut_out(e) -> bool:
     """Отказ «ты не робот?», а аккаунт есть — запомнить и сказать, что стоит попробовать с ним."""
     if not (robot(e) and signed()):
         return False
-    print("nota: YouTube не пускает без аккаунта, полчаса беру песни через него")
-    _shut[0] = time.monotonic() + 1800
+    if time.monotonic() >= _shut[0]:           # две песни разом — это один отказ
+        _shut[1] = min(_shut[1] + 1, 4)
+    wait = 1800 * 2 ** (_shut[1] - 1)          # каждая проверка — лишние секунды ожидания: отказывает подряд — проверять реже
+    print(f"nota: YouTube не пускает без аккаунта, {wait // 60} мин беру песни через него")
+    _shut[0] = time.monotonic() + wait
     return True
 
 
@@ -890,6 +893,7 @@ class Fetcher(QObject):
         self.slow = False             # сеть медленная: второй раз ту же песню, но в Premium, не просить
         self.bad: dict = {}           # не вышло: videoId → когда
         self.poor: set = set()        # с входом спросили, а звука Premium у песни нет
+        self.looked: dict = {}        # ссылки про запас через аккаунт: videoId → когда спросили
         self.gold = None              # есть ли у аккаунта Premium; None — ещё не ясно
         self.gold_for = -1            # для какого входа это выяснили
         QTimer.singleShot(1500, LOADER.start)
@@ -897,10 +901,16 @@ class Fetcher(QObject):
         for _ in range(2):            # играющая не ждёт, пока докачается следующая
             threading.Thread(target=self._work, daemon=True).start()
 
-    def look(self, vid: str):
-        """Песню, похоже, сейчас нажмут."""
-        if _no_login_ok() and not self.have(vid) and vid not in self.busy:
+    def look(self, vid: str, maybe=False):
+        """Песню, похоже, сейчас нажмут. maybe — просто видна на экране: через аккаунт про такие не спрашивать, хватит тех, на которые навели."""
+        if self.have(vid) or vid in self.busy:
+            return
+        self.looked = {v: t for v, t in self.looked.items() if time.monotonic() - t < 600}
+        if _no_login_ok():
             LOADER.look(vid)
+        elif not maybe and vid not in self.looked and len(self.looked) < 30:       # аккаунт человека — не частить: 30 ссылок за 10 минут
+            self.looked[vid] = time.monotonic()
+            LOADER.look(vid, _auth[1]["cookie"], f"{_auth[0]}.{_renewed}")
 
     def have(self, vid: str) -> bool:
         return audio_file(vid).exists()
