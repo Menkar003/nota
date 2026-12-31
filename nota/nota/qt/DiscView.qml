@@ -35,7 +35,7 @@ Item {
         width: d * pad; height: width
         x: (view.width - width) / 2 + shift * d
         y: (view.height - height) / 2
-        fragmentShader: "shaders/disc.frag.qsb"
+        fragmentShader: player.vinyl ? "shaders/vinyl.frag.qsb" : "shaders/disc.frag.qsb"
         property real angle: (turned + shift * 115) * Math.PI / 180     // путь в поперечник = 115°
         property real speed: view.speed
         property real px: 1 / Math.max(1, d * Screen.devicePixelRatio)
@@ -65,7 +65,8 @@ Item {
             layer.effect: MultiEffect { shadowEnabled: true; shadowBlur: 1.0; shadowOpacity: 0.7; shadowVerticalOffset: 12; shadowColor: "#000" }
             Rectangle { anchors.fill: parent; radius: 3; color: Qt.darker(view.accent, 2.2) }
             Image { anchors.fill: parent; source: artNew.source; fillMode: Image.PreserveAspectCrop; clip: true; mipmap: true; sourceSize.width: 1600 }
-            Rectangle {             // корешок и кромка пластика
+            Rectangle {             // корешок и кромка пластика; у конверта пластинки их нет
+                visible: !player.vinyl
                 anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
                 width: parent.width * 0.035; color: "#66000000"
                 Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: "#40ffffff" }

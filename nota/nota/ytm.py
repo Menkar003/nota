@@ -241,6 +241,11 @@ def artists(q: str) -> list[dict]:
 RADIO_MOODS: dict = {}          # песня → [(«Редкие треки», плейлист, params)]: какие похожие можно попросить
 
 
+def real_channel(id: str) -> str:
+    """Канал исполнителя в YouTube Music бывает служебный («… — Topic»); → настоящий, как на YouTube."""
+    return str(_api().get_artist(id).get("channelId") or "")
+
+
 def _chips(answer, point) -> list[tuple]:
     """Кнопки-настроения из ответа: [(надпись, нужная часть ссылки)]."""
     out = []

@@ -32,6 +32,7 @@ https://github.com/user-attachments/assets/e9432e82-22ef-4327-9a2a-078f0ca39c56
 | 📚 **Your YouTube Music** | home, playlists, likes, library and history once you sign in |
 | 📁 **Your own files** | music from your computer plays next to YouTube Music, or instead of it |
 | 🔎 **Search** | tracks, videos and playlists, with past searches at hand |
+| 🚫 **Fewer AI tracks** | known AI artists are hidden in similar songs, search and home; mark or bring back any of them yourself |
 | 🌍 **Three languages** | English, Ukrainian, Russian |
 | 🔄 **Updates itself** | one click, and the same song goes on from the same second |
 

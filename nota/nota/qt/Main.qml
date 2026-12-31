@@ -35,12 +35,49 @@ Window {
     property real big: bigBar ? 1 : 0
     Behavior on big { NumberAnimation { duration: 340; easing.type: Easing.InOutCubic } }
     function mix(a, b) { return a + (b - a) * big }
+    // ---------- новый вид (player.fresh) ----------
+    // сочный цвет обложки и его сосед по кругу: волна, круглая кнопка. У серой обложки цвета нет — и они светло-серые
+    readonly property bool grey: accent.hslSaturation < 0.08
+    readonly property color hotA: grey ? "#c9c9d4" : Qt.hsla(Math.max(0, accent.hslHue), Math.max(accent.hslSaturation, 0.78), 0.60, 1)
+    readonly property color hotB: grey ? "#ffffff" : Qt.hsla((Math.max(0, accent.hslHue) + 0.075) % 1, Math.max(accent.hslSaturation, 0.85), 0.66, 1)
+    readonly property color hotInk: hotA.hslLightness > 0.4 && (0.3 * hotA.r + 0.59 * hotA.g + 0.11 * hotA.b) > 0.42 ? "#0c0c12" : "#ffffff"
+    Item {       // общий ход: поворот пластинки, время фона. Идёт по player.tick; пластинка на виду крутится по кадрам экрана: по таймеру она дёргалась
+        id: motion
+        objectName: "motion"
+        property real angle: 0
+        property real speed: 0
+        property real t: 0
+        property real last: 0
+        Connections {
+            target: player.fresh ? player : null
+            function onTick() {
+                var n = Date.now(), dt = Math.max(0, Math.min((n - motion.last) / 1000, 0.1)), aim = player.paused || player.ended ? 0 : 1
+                motion.last = n
+                motion.speed += (aim - motion.speed) * (1 - Math.exp(-dt / 0.6))
+                if (!aim && motion.speed < 0.004) motion.speed = 0
+                if (motion.speed === 0) return
+                if (!turner.running) motion.angle = (motion.angle + motion.speed * 60 * dt) % 360
+                motion.t += motion.speed * dt
+            }
+        }
+        FrameAnimation {       // через кадр, если экран быстрее 105 Гц: глазу хватает, видеокарте легче
+            id: turner
+            property real left: 0
+            running: player.fresh && motion.speed > 0 && (zenView.discSeen || libView.discSeen)
+            onTriggered: {
+                left += Math.min(frameTime, 0.05)
+                if (left < 0.0095) return
+                motion.angle = (motion.angle + motion.speed * 60 * left) % 360
+                left = 0
+            }
+        }
+    }
     readonly property real barFull: mix(96, 150)
     // ничего не играет — панели внизу нет; с первой песней она выезжает снизу
     property real barShow: player.title !== "" ? 1 : 0
     Behavior on barShow { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
     readonly property int barH: Math.round(barFull * barShow)
-    readonly property string fontName: player.look.font
+    readonly property string fontName: player.face
     property bool queueOpen: false
     readonly property bool queueShown: queueOpen && player.title !== ""
     // широкое окно — очередь сдвигает содержимое, узкое — ложится поверх
@@ -77,7 +114,7 @@ Window {
     Item {
         id: backdrop
         anchors.fill: parent
-        opacity: win.zenPage || player.backUrl === "" ? 0 : player.look.back       // у zen свой фон
+        opacity: win.zenPage && !player.fresh || player.backUrl === "" ? 0 : player.look.back       // у прежнего zen свой фон
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 260 } }
         property string shown: ""
@@ -86,11 +123,13 @@ Window {
             var url = player.backUrl
             if (url === shown) return
             if (flood.running) flood.stop()
+            if (blend.running) blend.stop()
             backOld.source = shown
             shown = url
             if (url === "") return          // обложки нет — фон просто гаснет
             backNew.source = url
-            if (win.zenPage) settle()
+            if (player.fresh) blend.start()
+            else if (win.zenPage) settle()
             else {
                 newWave()
                 flood.start()
@@ -115,10 +154,21 @@ Window {
             pour.seed = Qt.vector4d(best[0], best[1], best[2], best[3])
             pour.seed2 = Qt.vector4d(best[4], best[5], best[6], best[7])
         }
-        function settle() { backOld.source = shown; pour.level = 0 }
+        function settle() { backOld.source = shown; pour.level = 0; alive.k = 0 }
         Component.onCompleted: swap()
         Connections { target: player; function onCoverChanged() { backdrop.swap() } }
-        Image { id: backOld; anchors.fill: parent; smooth: true }
+        Image { id: backOld; anchors.fill: parent; smooth: true; visible: !player.fresh }
+        LiveBack {
+            id: alive
+            objectName: "alive"
+            anchors.fill: parent
+            visible: player.fresh
+            was: backOld; now: backNew
+            t: motion.t
+            tile: player.fresh && !win.zenPage ? libView.hoverPic : ""
+            dark: win.mix(1, 0.72)
+            NumberAnimation { id: blend; target: alive; property: "k"; from: 0; to: 1; duration: 1300; easing.type: Easing.InOutSine; onFinished: backdrop.settle() }
+        }
         Image { id: backNew; anchors.fill: parent; smooth: true; visible: false }
         ShaderEffect {
             id: pour
@@ -157,6 +207,9 @@ Window {
         inset: win.queueInset
         insetTarget: win.queueTarget
         topInset: win.headH
+        spin: visible ? motion.angle : 0        // скрытую страницу не крутить
+        hot: win.hotA
+        hotInk: win.hotInk
         barH: Math.round(96 * win.barShow)
         opacity: win.zenPage ? 0 : 1
         visible: opacity > 0
@@ -174,6 +227,7 @@ Window {
         height: parent.height
         barH: Math.round(((player.clip.on ? player.clip.isFull : player.view === "viz" && player.vizFull) ? 96 : 150) * win.barShow)   // своя, чтобы обложка не прыгала
         vizFull: win.vizFull
+        spin: visible ? motion.angle : 0
         rowHost: bar
         y: win.zenPage ? 0 : parent.height * 0.35
         opacity: win.zenPage ? 1 : 0
@@ -234,8 +288,8 @@ Window {
             anchors.fill: parent
             visible: opacity > 0
             opacity: win.vizFull ? 0 : 1 - win.big
-            color: Qt.rgba(0, 0, 0, 0.35)
-            Rectangle { width: parent.width; height: 1; color: Qt.alpha(win.accent, 0.28) }
+            color: Qt.rgba(0, 0, 0, player.fresh ? 0.30 : 0.35)
+            Rectangle { visible: !player.fresh; width: parent.width; height: 1; color: Qt.alpha(win.accent, 0.28) }
         }
         Rectangle {   // «только визуализатор»: без плашки — мягкое полупрозрачное затемнение в цвет обложки, начинается выше панели
             id: vizShade
@@ -299,17 +353,17 @@ Window {
             anchors.leftMargin: player.title ? win.mix(92, 48) : 48
             anchors.right: controls.left
             anchors.rightMargin: 24
-            y: win.mix(17, 18)
-            spacing: win.mix(2, 4)
+            y: win.mix(17, player.fresh ? 10 : 18)
+            spacing: win.mix(2, player.fresh ? 3 : 4)
             Text { textFormat: Text.PlainText;     // размер меняется масштабом: шрифт по целым точкам дёргался бы
                 transformOrigin: Item.TopLeft
-                scale: player.title ? win.mix(17 / 26, 1) : 14 / 26
+                scale: player.title ? win.mix(17 / font.pixelSize, 1) : 14 / font.pixelSize
                 width: Math.min(parent.width, zenView.rowRoom > 0 && win.zenPage ? Math.max(120, bar.width - 96 - zenView.rowRoom) : parent.width) / scale
                 height: implicitHeight * scale
                 text: player.title || (!browser.loaded ? "" : player.music === "files" ? qsTr("Выбери альбом — клик по обложке, ▶ — сразу играть") : qsTr("Нажми / и найди песню — за ней сами пойдут похожие"))
-                color: player.title ? "#ffffff" : "#8a8aa0"
+                color: player.title ? "#ffffff" : (player.fresh ? "#c4ffffff" : "#8a8aa0")
                 font.family: win.fontName
-                font.pixelSize: 26
+                font.pixelSize: player.fresh ? 32 : 26
                 style: win.vizFull ? Text.Raised : Text.Normal; styleColor: "#c0000000"
                 font.weight: player.title ? Font.Bold : Font.Normal
                 elide: Text.ElideRight
@@ -363,7 +417,7 @@ Window {
                 readonly property int k: ((Math.floor(zenView.beatX) % 4) + 4) % 4
                 Text { textFormat: Text.PlainText; text: "♩"; color: zenView.beatOn ? beatRow.tone : Qt.darker(beatRow.tone, 1.8); font.pixelSize: 15; visible: player.bpm > 0 }
                 Text { textFormat: Text.PlainText; text: Math.round(player.bpm) + " BPM"; color: "#e8e8f0"; font.pixelSize: 14; font.bold: true; visible: player.bpm > 0 }
-                Text { textFormat: Text.PlainText; text: "·"; color: "#5a5a70"; font.pixelSize: 14; visible: player.bpm > 0 && player.keyName !== "" }
+                Text { textFormat: Text.PlainText; text: "·"; color: (player.fresh ? "#a4ffffff" : "#5a5a70"); font.pixelSize: 14; visible: player.bpm > 0 && player.keyName !== "" }
                 Text { textFormat: Text.PlainText; text: player.keyName; color: beatRow.tone; font.pixelSize: 14; visible: player.keyName !== "" }
                 Row {
                     spacing: 6
@@ -450,7 +504,7 @@ Window {
                 MouseArea { id: rpm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: player.cycleRepeat() }
             }
             TBtn { kind: "prev"; s: 20; onClicked: player.prev() }
-            TBtn { kind: "play"; s: 28; playing: player.title !== "" && !player.paused && !player.ended
+            TBtn { kind: "play"; s: player.fresh ? 20 : 28; round: player.fresh; playing: player.title !== "" && !player.paused && !player.ended
                    onClicked: player.togglePause() }
             TBtn { kind: "next"; s: 20; onClicked: player.next() }
             Item { width: 10; height: 1 }
@@ -559,8 +613,8 @@ Window {
             height: 18
             visible: player.title !== ""
             readonly property real frac: player.duration > 0 ? Math.min(player.position / player.duration, 1) : 0
-            Text { textFormat: Text.PlainText; id: tl; text: win.fmt(player.position); color: win.vizFull ? "#d0d0dc" : "#a0a0b4"; font.pixelSize: 13; style: win.vizFull ? Text.Raised : Text.Normal; styleColor: "#c0000000"; anchors.verticalCenter: parent.verticalCenter }
-            Text { textFormat: Text.PlainText; id: tr; text: win.fmt(player.duration); color: win.vizFull ? "#d0d0dc" : "#a0a0b4"; font.pixelSize: 13; style: win.vizFull ? Text.Raised : Text.Normal; styleColor: "#c0000000"; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter }
+            Text { textFormat: Text.PlainText; id: tl; text: win.fmt(player.position); color: win.vizFull ? "#d0d0dc" : (player.fresh ? "#c4ffffff" : "#a0a0b4"); font.pixelSize: 13; style: win.vizFull ? Text.Raised : Text.Normal; styleColor: "#c0000000"; anchors.verticalCenter: parent.verticalCenter }
+            Text { textFormat: Text.PlainText; id: tr; text: win.fmt(player.duration); color: win.vizFull ? "#d0d0dc" : (player.fresh ? "#c4ffffff" : "#a0a0b4"); font.pixelSize: 13; style: win.vizFull ? Text.Raised : Text.Normal; styleColor: "#c0000000"; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter }
             Rectangle {
                 id: track
                 anchors.left: tl.right; anchors.leftMargin: 14
@@ -580,12 +634,36 @@ Window {
                     visible: track.wavy > 0
                     opacity: Math.min(1, track.wavy * 2.5)
                     transform: Scale { origin.y: waveBox.height / 2; yScale: 0.1 + 0.9 * track.wavy }
-                    WaveView { anchors.fill: parent; peaks: player.wave; color: pma.containsMouse ? "#80ffffff" : "#55ffffff" }
+                    WaveView { id: waveDim; anchors.fill: parent; peaks: player.wave; color: pma.containsMouse ? "#80ffffff" : "#55ffffff" }
                     Item {
                         width: parent.width * prog.frac
                         height: parent.height
                         clip: true
-                        WaveView { width: waveBox.width; height: waveBox.height; peaks: player.wave; color: Qt.lighter(win.accent, 1.35) }
+                        WaveView { width: waveBox.width; height: waveBox.height; peaks: player.wave; color: player.fresh ? win.hotA : Qt.lighter(win.accent, 1.35); color2: player.fresh ? win.hotB : "transparent" }
+                    }
+                    // Новый вид: за местом, где играет, тянется горячий хвост — столбики в нём приподнимаются в такт. Всё считается от
+                    // дробного места (head), а не от номера столбика: иначе хвост перескакивал на целый столбик
+                    property real live: player.fresh && !player.paused && track.hasWave ? 1 : 0
+                    Behavior on live { NumberAnimation { duration: 300; easing.type: Easing.InOutSine } }
+                    Repeater {
+                        objectName: "tail"
+                        model: waveBox.live > 0 ? 9 : 0
+                        Rectangle {
+                            required property int index
+                            readonly property int n: waveDim.bars.length
+                            readonly property real step: n > 0 ? waveBox.width / n : 5
+                            readonly property real head: waveBox.width * prog.frac / step
+                            readonly property int at: Math.floor(head) - index
+                            readonly property real gone: head - at                    // сколько столбиков назад прошли его левый край
+                            readonly property real t: Math.min(1, gone) * Math.max(0, Math.min(1, 1 - (gone - 1) / 7))
+                            readonly property real near: t * t * (3 - 2 * t) * waveBox.live
+                            readonly property real beat: player.bpm > 0 ? Math.pow(Math.abs(Math.cos(Math.PI * zenView.beatX)), 3) : 0.5 + 0.5 * Math.sin(player.position * 7)
+                            visible: at >= 0 && at < n && near > 0.003 && width > 0
+                            x: at * step + 1; width: Math.min(step - 2, gone * step - 1); radius: Math.min(1.2, width / 2)
+                            height: visible ? Math.max(waveDim.bars[at] * waveBox.height, 2) + 8 * near * (0.3 + 0.7 * beat) : 0      // приподнимаются вместе, не вразнобой
+                            y: (waveBox.height - height) / 2
+                            color: Qt.tint(Qt.tint(win.hotA, Qt.alpha(win.hotB, Math.max(0, Math.min(1, (at + 0.5) / Math.max(1, n))))), Qt.alpha(win.hotB, Math.min(1, near * 1.6)))     // под хвостом — тот же перелив, что у самой волны
+                        }
                     }
                 }
                 Rectangle {
@@ -698,6 +776,7 @@ Window {
             anchors.centerIn: parent
             width: Math.min(implicitWidth, parent.width - 280)
             text: win.title
+            visible: !player.fresh          // в новом виде название и так внизу
             color: "#e8e8f0"
             font.family: win.fontName
             font.pixelSize: 14
@@ -837,7 +916,7 @@ Window {
     }
 
     component BarText: Text { textFormat: Text.PlainText;
-        color: win.vizFull ? "#e4e4ee" : "#b0b0c4"
+        color: win.vizFull ? "#e4e4ee" : (player.fresh ? "#c4ffffff" : "#b0b0c4")
         font.family: win.fontName
         font.pixelSize: 15
         style: win.vizFull ? Text.Raised : Text.Normal; styleColor: "#c0000000"
@@ -848,7 +927,7 @@ Window {
         signal clicked
         visible: text !== ""
         font.underline: lm.containsMouse
-        color: lm.containsMouse ? "#ffffff" : win.vizFull ? "#e4e4ee" : "#b0b0c4"
+        color: lm.containsMouse ? "#ffffff" : win.vizFull ? "#e4e4ee" : (player.fresh ? "#c4ffffff" : "#b0b0c4")
         MouseArea { id: lm; anchors.fill: parent; anchors.topMargin: -3; anchors.bottomMargin: -3
             hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: link.clicked() }
     }
@@ -860,13 +939,17 @@ Window {
         id: b
         property string kind: "play"
         property bool playing: false
+        property bool round: false       // новый вид: цветной круг, значок тёмный
         property real s: 22
         signal clicked
-        width: s + 18
-        height: s + 18
+        width: s + (round ? 26 : 18)
+        height: width
         anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-        property color col: ma.containsMouse ? "#ffffff" : "#c0c0d0"
+        property color col: round ? win.hotInk : ma.containsMouse ? "#ffffff" : "#c0c0d0"
         Behavior on col { ColorAnimation { duration: 150 } }
+        Rectangle { visible: b.round; anchors.centerIn: parent; width: parent.width; height: width; radius: width / 2 * player.roundBtn
+            color: ma.containsMouse ? Qt.lighter(win.hotA, 1.12) : win.hotA
+            scale: ma.pressed ? 0.93 : ma.containsMouse ? 1.05 : 1; Behavior on scale { SpringAnimation { spring: 5; damping: 0.28; epsilon: 0.005 } } }
 
         Rectangle {   // волна от нажатия
             id: ripple

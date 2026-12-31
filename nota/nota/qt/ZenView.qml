@@ -23,16 +23,21 @@ Item {
     }
     property int topInset: 0       // место под шапку окна
     property bool vizFull: false   // только визуализатор: обложку и текст спрятать
+    property real spin: 0          // поворот пластинки (новый вид), общий с библиотекой
+    readonly property bool discSeen: peek.visible
+    readonly property int moveMs: 450          // обложка ↔ пластинка: всё едет вместе
     property color accent: player.accent
     Behavior on accent { ColorAnimation { duration: 700 } }
     readonly property bool waveOn: player.view === "wave"            // только обложка посередине и волна сквозь неё
     readonly property bool solo: player.lyrState !== "ok" || waveOn
-    readonly property string fontName: player.look.font
+    readonly property string fontName: player.face
     readonly property string lyrFont: player.look.words
     // спетое всегда светлее неспетого: цвет обложки высветляется до нужной яркости, у серой обложки он просто белый
     readonly property color sung: player.look.sung !== "" ? player.look.sung : Math.max(accent.r, accent.g, accent.b) - Math.min(accent.r, accent.g, accent.b) < 0.07 ? "#ffffff" : lifted(hot, 0.74)
     // выбрал сам тёмный цвет — тогда наоборот, неспетое остаётся светлым
-    readonly property color unsung: lum(sung) < 0.62 ? "#f4f1ea" : "#9d99a8"
+    // новый вид: неспетое белое, а цветное спетое видно и так; если же спетое само почти белое (серая обложка) — неспетое тусклее
+    readonly property bool pale: Math.max(sung.r, sung.g, sung.b) - Math.min(sung.r, sung.g, sung.b) < 0.2
+    readonly property color unsung: lum(sung) < 0.62 || player.fresh && !pale ? "#f4f1ea" : player.fresh ? "#80f4f1ea" : "#9d99a8"
     function lum(c) { return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
     function lifted(c, want) {
         var l = lum(c), t = l < want ? (want - l) / (1 - l) : 0
@@ -64,6 +69,8 @@ Item {
     Shape {      // общий градиент: тёплое пятно цвета обложки слева сверху → тёмные края (как в макете)
         id: wash
         anchors.fill: parent
+        // новый вид: позади уже плывёт обложка — здесь лишь лёгкая тень; фон убавили ползунком — градиент возвращается
+        opacity: player.fresh && player.backUrl !== "" ? 1 - 0.85 * Math.min(1, player.look.back) : 1
         readonly property real cx: width * 0.22
         readonly property real cy: height * 0.30
         readonly property real r: Math.max(width, height) * 0.95
@@ -88,6 +95,7 @@ Item {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         height: parent.height * 0.36
+        visible: !player.fresh
         gradient: Gradient {
             GradientStop { position: 0; color: "transparent" }
             GradientStop { position: 0.55; color: Qt.alpha(zen.hot, 0.10) }
@@ -99,7 +107,8 @@ Item {
         id: glow
         property real beat: 0
         anchors.fill: parent
-        opacity: zen.vizFull ? 0 : 0.30 + 0.18 * beat
+        opacity: zen.vizFull || player.fresh ? 0 : 0.30 + 0.18 * beat
+        visible: opacity > 0
         readonly property real cx: coverBox.x + coverBox.width / 2
         readonly property real cy: coverBox.y + coverBox.height / 2
         readonly property real r: coverBox.width * 1.05
@@ -235,6 +244,7 @@ Item {
             anchors.fill: parent
             fragmentShader: "shaders/wave.frag.qsb"
             property real kind: player.waveKind
+            property real bold: player.fresh ? 1 : 0        // толстые яркие линии без свечения
             property real squeeze: player.spin ? 1 : 0.33
             Behavior on squeeze { NumberAnimation { duration: 600; easing.type: Easing.InOutCubic } }
             property size res: Qt.size(width, height)
@@ -288,11 +298,27 @@ Item {
         opacity: zen.vizFull || zen.clipOn ? 0 : 1
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 400 } }
-        property real base: zen.solo
+        // новый вид: обложка — конверт, из него вбок выглядывает пластинка; место под неё занято и на паузе
+        // Место под обложку с пластинкой одно на все виды (обложка, пластинка, спрятана, клип): ничего не растёт и текст не переносится,
+        // при переключении едет только пластинка (просьба юзера: «просто много действий»)
+        readonly property bool duo: player.fresh && !zen.waveOn && player.title !== ""
+        readonly property bool peel: duo && !player.discZen          // обложка-конверт
+        readonly property bool bare: duo && player.discZen           // одна пластинка, без конверта
+        property real gone: bare ? 1 : 0                             // насколько растаял конверт
+        Behavior on gone { NumberAnimation { duration: zen.moveMs; easing.type: Easing.InOutCubic } }
+        property real aside: duo && !player.discOut ? 0.15 : 0       // пластинка спрятана — конверт посередине места
+        Behavior on aside { NumberAnimation { duration: zen.moveMs; easing.type: Easing.InOutCubic } }
+        readonly property real placeX: x - side * aside
+        readonly property real placeW: side * (1 + over)
+        readonly property real overTo: duo ? 0.30 : 0
+        property real over: overTo
+        Behavior on over { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
+        readonly property real fit: 1 - overTo * 0.48
+        property real base: fit * (zen.solo
             ? Math.min(zen.height - zen.barH - zen.topInset - 120, zen.width * 0.5)
-            : Math.min(zen.height - zen.barH - zen.topInset - 80, zen.width * 0.42)
+            : Math.min(zen.height - zen.barH - zen.topInset - 80, zen.width * 0.42))
         // тесно и открыта очередь — обложка тоже чуть меньше, чтобы словам осталось хотя бы две трети их места
-        readonly property real room: Math.max(1, zen.width - 48 - base - 64 - 56)        // ширина слов без очереди
+        readonly property real room: Math.max(1, zen.width - 48 - base * (1 + over) - 64 - 56)        // ширина слов без очереди
         readonly property real cut: Math.min(base * 0.35, Math.max(0, 340 - room * 0.35))
         readonly property real side: base - cut * zen.rightInset / 360 * (1 - mid)
         width: side
@@ -311,18 +337,53 @@ Item {
                                 s, 0, 0, w0)
         }
         // Обложка посередине (без текста) уезжает влево ровно вместе с очередью. Сдвиг — мимо Behavior, иначе она плетётся позади
-        property real home: zen.solo ? (zen.width - side) / 2 : 48
+        property real home: zen.solo ? (zen.width - side * (1 + overTo)) / 2 : 48
         property real mid: zen.solo ? 1 : 0
-        x: home - zen.rightInset / 2 * mid
+        x: home - zen.rightInset / 2 * mid + side * aside
         y: (zen.height - zen.barH - side) / 2 + (zen.solo ? 10 : 0) + zen.topInset / 2
         Behavior on home { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
         Behavior on mid { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
         Behavior on base { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
 
+        Platter {
+            id: peek
+            objectName: "zenPlatter"
+            property real out: 0
+            readonly property real want: !player.discOut ? 0 : coverBox.bare ? 0.15 : coverBox.peel && zen.visible ? (player.paused || player.ended ? 0.09 : 0.30) : 0
+            onWantChanged: if (!flip.running) { slide.to = want; slide.restart() }
+            NumberAnimation { id: slide; target: peek; property: "out"; duration: zen.moveMs; easing.type: Easing.InOutCubic }
+            SequentialAnimation {      // другой альбом: пластинка заезжает, конверт меняется, выезжает новая
+                id: flip
+                NumberAnimation { target: peek; property: "out"; to: 0; duration: 420; easing.type: Easing.InCubic }
+                ScriptAction { script: peek.source = player.coverUrl }
+                PauseAnimation { duration: 700 }
+                NumberAnimation { target: peek; property: "out"; to: peek.want; duration: 900; easing.type: Easing.InOutCubic }
+                onStopped: if (Math.abs(peek.out - peek.want) > 0.01) { slide.to = peek.want; slide.restart() }
+            }
+            Connections { target: player; function onCoverChanged() { if (peek.source.toString() === player.coverUrl) return
+                if (peek.visible && peek.source.toString() !== "") { if (coverBox.bare) dip.restart(); else { slide.stop(); flip.restart() } } else peek.source = player.coverUrl } }
+            property real veil: 1
+            SequentialAnimation {      // конверта нет: одна пластинка тает, проступает другая
+                id: dip
+                NumberAnimation { target: peek; property: "veil"; to: 0; duration: 260; easing.type: Easing.InOutSine }
+                ScriptAction { script: peek.source = player.coverUrl }
+                PauseAnimation { duration: 160 }
+                NumberAnimation { target: peek; property: "veil"; to: 1; duration: 360; easing.type: Easing.InOutSine }
+            }
+            Component.onCompleted: { source = player.coverUrl; out = want }
+            visible: (out > 0.001 || coverBox.gone > 0) && player.coverUrl !== ""
+            opacity: (1 - discView.show) * veil
+            width: parent.width * 0.955; height: width
+            x: (parent.width - width) / 2 + parent.width * out
+            anchors.verticalCenter: parent.verticalCenter
+            pixels: 1024
+            accent: zen.accent
+            turned: zen.spin
+        }
         Rectangle {
             anchors.fill: parent
             id: face
-            opacity: 1 - discView.show
+            opacity: 1 - Math.max(discView.show, player.coverUrl !== "" ? coverBox.gone : 0)
             visible: opacity > 0
             radius: coverBox.corner
             color: Qt.darker(zen.accent, 2.2)
@@ -493,7 +554,7 @@ Item {
         DiscView {
             id: discView
             anchors.fill: parent
-            on: zen.waveOn ? player.disc : player.discZen
+            on: zen.waveOn ? player.disc : player.discZen && !player.fresh      // в новом виде это та же пластинка, что выглядывает
             live: zen.visible && !zen.vizFull && !zen.clipOn
             accent: zen.accent
         }
@@ -531,6 +592,16 @@ Item {
         }
     }
 
+    MouseArea {       // нажал на обложку или пластинку — диск прячется в конверт, ещё раз — выезжает
+        objectName: "discTap"
+        enabled: coverBox.peel && !player.clip.on
+        visible: enabled
+        x: coverBox.x; y: coverBox.y
+        width: coverBox.width * (1 + peek.out); height: coverBox.height
+        cursorShape: Qt.PointingHandCursor
+        onClicked: player.setLook("disc", player.discOut ? "in" : "out")
+    }
+
     // ---------- клип вместо обложки ----------
     readonly property bool clipOn: clipLoader.item !== null && clipLoader.item.ready
     Loader {
@@ -541,7 +612,7 @@ Item {
         readonly property bool full: player.clip.isFull
         readonly property real room: zen.height - zen.barH - zen.topInset - 100
         readonly property real aspect: item ? item.aspect : 16 / 9
-        width: full ? zen.width : zen.solo ? Math.min(zen.width - 160 - zen.rightInset * 0.8, room * aspect) : Math.min(coverBox.side, room * aspect)
+        width: full ? zen.width : zen.solo ? Math.min(zen.width - 160 - zen.rightInset * 0.8, room * aspect) : Math.min(coverBox.placeW, room * aspect)
         height: full ? zen.height : width / aspect
         x: full ? 0 : zen.solo ? (zen.width - zen.rightInset - width) / 2 : 48
         y: full ? 0 : zen.topInset + 20 + (zen.height - zen.barH - zen.topInset - 20 - height) / 2
@@ -554,9 +625,9 @@ Item {
 
     // ---------- текст ----------
     Item {
-        id: lyrBox
+        id: lyrBox; objectName: "lyrBox"
         anchors.left: coverBox.right
-        anchors.leftMargin: 64
+        anchors.leftMargin: 64 + coverBox.side * (coverBox.over - coverBox.aside)
         anchors.right: parent.right
         readonly property real full: coverBox.room                       // ширина без очереди
         readonly property bool smooth: full - 340 + coverBox.cut >= full * 0.5
@@ -678,6 +749,7 @@ Item {
                     // спетые строки тёмные, ближайшие следующие светлее, дальние гаснут
                     readonly property bool past: player.synced && row.index < player.line
                     color: !player.synced ? "#d8d4e0"
+                           : player.fresh ? "#f4f1fa"          // фон яркий: строки белые, дальние гаснут прозрачностью
                            : rowMouse.containsMouse && !row.cur ? "#e8e4f0"
                            : past ? "#5d5a66"
                            : row.dist <= 2 ? "#9a96a6" : "#6a6676"
@@ -799,16 +871,18 @@ Item {
         id: coverRow
         objectName: "coverRow"
         readonly property Item box: zen.clipOn ? clipLoader : coverBox
-        x: box.x + (box.width - width) / 2
+        readonly property real boxX: zen.clipOn ? clipLoader.x : coverBox.placeX
+        readonly property real boxW: zen.clipOn ? clipLoader.width : coverBox.placeW
+        x: boxX + (boxW - width) / 2
         y: box.y - height - 8
         spacing: 8
         readonly property point at: zenHover.point.position
         opacity: !zen.waveOn && !zen.vizFull && !player.tap && player.title !== "" && zenHover.hovered && at.y < box.y + box.height
-                 && at.x > box.x && at.x < box.x + box.width ? 1 : 0
+                 && at.x > boxX && at.x < boxX + boxW ? 1 : 0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 200 } }
         Chip { solid: true; visible: !player.clip.on; label: qsTr("Обложка"); on: !player.discZen && !player.clip.on; onClicked: { player.clip.turnOff(); player.setDiscZen(false) } }
-        Chip { solid: true; visible: !player.clip.on; label: qsTr("Диск"); on: player.discZen && !player.clip.on; onClicked: { player.clip.turnOff(); player.setDiscZen(true) } }
+        Chip { solid: true; visible: !player.clip.on; label: player.vinyl ? qsTr("Пластинка") : qsTr("Диск"); on: player.discZen && !player.clip.on; onClicked: { player.clip.turnOff(); player.setDiscZen(true) } }
         Chip { solid: true; visible: player.clip.can; label: player.clip.label; on: player.clip.on; onClicked: player.clip.on || player.clip.busy ? player.clip.turnOff() : player.clip.turnOn() }
     }
     Row {     // какая волна; видно, когда мышь сверху
@@ -828,7 +902,7 @@ Item {
         }
         // коробку и диск клип закрывает — вместо них кнопка самого клипа
         Chip { visible: !player.clip.on; label: qsTr("Коробка"); on: player.spin; onClicked: player.setSpin(player.spin ? 0 : 1) }
-        Chip { visible: !player.clip.on; label: qsTr("Диск"); on: player.disc; onClicked: player.setSpin(player.disc ? 0 : 2) }
+        Chip { visible: !player.clip.on; label: player.vinyl ? qsTr("Пластинка") : qsTr("Диск"); on: player.disc; onClicked: player.setSpin(player.disc ? 0 : 2) }
         Chip { visible: player.clip.can; label: player.clip.label; on: player.clip.on; onClicked: player.clip.on || player.clip.busy ? player.clip.turnOff() : player.clip.turnOn() }
     }
     Rectangle {     // подсказка разметки руками
@@ -848,7 +922,7 @@ Item {
     }
 
     Text { textFormat: Text.PlainText;     // ищу текст (надпись «инструментал» убрана по просьбе)
-        anchors.horizontalCenter: coverBox.horizontalCenter
+        x: coverBox.placeX + (coverBox.placeW - width) / 2
         anchors.top: coverBox.bottom
         anchors.topMargin: 18
         visible: zen.solo && player.title !== ""

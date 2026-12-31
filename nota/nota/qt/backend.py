@@ -27,7 +27,7 @@ from PySide6.QtGui import QFontDatabase, QImage, QImageReader
 from PySide6.QtQuick import QQuickImageProvider
 
 from ..clip import Clip
-from .. import icons, library, lyrics as lyr, manual, musicinfo, words as wordtime, ytm
+from .. import ai, icons, library, lyrics as lyr, manual, musicinfo, words as wordtime, ytm
 from .. import instruments as ins
 from ..spectrum import RATE, Spectrum
 from . import session
@@ -174,11 +174,12 @@ def prop(typ, name, notify):
 
 # свой вид: accent, bg, sung — "#rrggbb" или "" (от обложки); corner — во сколько раз круглее углы; back — яркость размытой обложки;
 # side — темнота левой колонки; tile — ширина плитки; strip — wave / line; font, words — шрифт ноты и слов; wsize — размер слов; align — left / center
+# skin — new («живой»: фон плывёт, пластинка из конверта) / old (прежний); media — vinyl / cd: что крутится в новом
 # cor_* — своё скругление части (обложки, кнопки, карточки и строки, окно и окошки); -1 — как общая (corner)
-LOOK = dict(cor_cover=-1.0, cor_btn=-1.0, cor_card=-1.0, cor_win=-1.0, accent="", bg="", sung="", corner=1.0, back=1.0, side=0.22, tile=210.0, strip="wave", font="Noto Sans", words="Inter", wsize=1.0, align="left", glow="bright")
+LOOK = dict(cor_cover=-1.0, cor_btn=-1.0, cor_card=-1.0, cor_win=-1.0, accent="", bg="", sung="", corner=1.0, back=1.0, side=0.22, tile=210.0, strip="wave", font="Noto Sans", words="Inter", wsize=1.0, align="left", glow="bright", skin="new", media="vinyl", disc="out")
 LOOK_PARTS = ("cor_cover", "cor_btn", "cor_card", "cor_win")
 LOOK_RANGE = dict(corner=(0, 2), cor_cover=(0, 2), cor_btn=(0, 2), cor_card=(0, 2), cor_win=(0, 2), back=(0, 1), side=(0, 0.7), tile=(140, 380), wsize=(0.6, 1.5))
-LOOK_FONTS = ["Noto Sans", "Inter", "Montserrat", "Nunito", "Comfortaa", "PT Serif", "Playfair Display", "Oswald", "Unbounded", "Caveat", "JetBrains Mono"]
+LOOK_FONTS = ["Noto Sans", "Inter", "Montserrat", "Nunito", "Comfortaa", "PT Serif", "Playfair Display", "Commissioner", "Oswald", "Unbounded", "Caveat", "JetBrains Mono"]
 
 
 def look_fonts() -> list[str]:
@@ -199,7 +200,7 @@ def look_value(key, v):
         return round(min(hi, max(lo, float(v))), 3) if ok else None
     if key in ("font", "words"):
         return v if v in look_fonts() else None
-    return v if (key, v) in (("strip", "wave"), ("strip", "line"), ("align", "left"), ("align", "center"), ("glow", "off"), ("glow", "soft"), ("glow", "bright")) else None
+    return v if (key, v) in (("strip", "wave"), ("strip", "line"), ("align", "left"), ("align", "center"), ("glow", "off"), ("glow", "soft"), ("glow", "bright"), ("skin", "new"), ("skin", "old"), ("media", "vinyl"), ("media", "cd"), ("disc", "out"), ("disc", "in")) else None
 
 
 class Player(QObject):
@@ -1023,6 +1024,7 @@ class Player(QObject):
         def go():
             try:
                 got = ytm.radio(tr.vid, mood) if mood else ytm.radio(tr.vid)
+                ai.learn_tracks(got)
             except Exception as e:  # noqa: BLE001
                 print("nota: радио:", str(e)[:200])
                 got = None
@@ -1044,7 +1046,7 @@ class Player(QObject):
         seen = {key(self.tracks[i]) for i in self.order}
         fresh = []
         for t in got:
-            if key(t) not in seen and t.vid not in self.hated:
+            if key(t) not in seen and t.vid not in self.hated and not ai.hide(t):
                 seen.add(key(t))
                 fresh.append(t)
         if fresh:
@@ -1053,6 +1055,8 @@ class Player(QObject):
             self._set_upcoming(self.upcoming() + [(i, False) for i in new])
             if self._ended:                    # альбом успел доиграть раньше, чем пришли похожие
                 self.play_at(self.opos + 1)
+        elif got and not ai.sift(got):
+            self.showToast(T("похожие — сплошь ИИ, не ставлю"))
 
     def _wave_soon(self, gen, tr):
         """Через пару кадров после нажатия: всё сразу не влезало в один кадр — был рывок."""
@@ -1243,7 +1247,17 @@ class Player(QObject):
     roundCard = Property(float, lambda self: self._part("cor_card"), notify=lookChanged)
     roundWin = Property(float, lambda self: self._part("cor_win"), notify=lookChanged)
     look = Property("QVariantMap", lambda self: dict(self._look), notify=lookChanged)
+    fresh = Property(bool, lambda self: self._look["skin"] == "new", notify=lookChanged)          # новый вид
+    vinyl = Property(bool, lambda self: self._look["skin"] == "new" and self._look["media"] == "vinyl", notify=lookChanged)
+    discOut = Property(bool, lambda self: self._look["disc"] == "out", notify=lookChanged)         # пластинка выглядывает из обложки в zen
     fonts = Property("QStringList", lambda self: look_fonts(), constant=True)
+
+    def _plain(self):
+        """Обычный шрифт вида: у нового свой, если он стоит на этом компе."""
+        return "Commissioner" if self._look["skin"] == "new" and "Commissioner" in self.fonts else LOOK["font"]
+
+    plain = Property(str, _plain, notify=lookChanged)
+    face = Property(str, lambda self: self._plain() if self._look["font"] == LOOK["font"] else self._look["font"], notify=lookChanged)
 
     clip = Property(QObject, lambda self: self._clip, constant=True)
 
@@ -1275,7 +1289,8 @@ class Player(QObject):
 
     @Slot()
     def resetLook(self):
-        self.setLooks(LOOK)
+        """Как из коробки, но новый вид остаётся новым, старый — старым: это другой выключатель."""
+        self.setLooks(dict(LOOK, skin=self._look["skin"], media=self._look["media"], disc=self._look["disc"]))
 
     # ---------------- текст ----------------
     def _fetch_lyrics(self, gen, tr, online):
@@ -1619,7 +1634,7 @@ class Player(QObject):
         elif self._paused and now - self._calmAt >= 1.5:      # раньше — спектр ещё опадает
             gap = 0.25
         else:
-            gap = 0.045
+            gap = 0.028 if self._look["skin"] == "new" else 0.045      # в новом виде крутится пластинка
         if now - self._calmLast < gap:
             return True
         self._calmLast = now

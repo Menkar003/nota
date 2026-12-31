@@ -76,7 +76,7 @@ FocusScope {
 
     // ---------- детали ----------
     component Label: Text { textFormat: Text.PlainText; color: "#ececf4"; font.family: box.fontName; font.pixelSize: 14; elide: Text.ElideRight }
-    component Note: Label { color: "#9a9aac"; font.pixelSize: 13 }
+    component Note: Label { color: (player.fresh ? "#c4ffffff" : "#9a9aac"); font.pixelSize: 13 }
     component Title: Label { width: parent ? parent.width : implicitWidth; wrapMode: Text.Wrap; font.pixelSize: 17; font.bold: true; topPadding: 16 }
     component Card: Rectangle {                      // выбор, внутри нарисован пример
         id: card
@@ -181,7 +181,7 @@ FocusScope {
     }
 
     // ---------- сама страница ----------
-    Rectangle { anchors.fill: parent; color: Qt.tint(Qt.rgba(player.bg.r, player.bg.g, player.bg.b, 1), "#0affffff") }
+    Rectangle { anchors.fill: parent; color: player.fresh && !player.ownBg ? Qt.hsla(Math.max(0, box.accent.hslHue), Math.min(box.accent.hslSaturation, 0.32), 0.115, 1) : Qt.tint(Qt.rgba(player.bg.r, player.bg.g, player.bg.b, 1), "#0affffff") }
     MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onWheel: (w) => w.accepted = true; onPressed: box.forceActiveFocus() }
 
     Item {
@@ -215,7 +215,43 @@ FocusScope {
             readonly property real third: (width - 20) / 3
             readonly property real quarter: (width - 30) / 4
 
-            Title { text: qsTr("Готовые"); topPadding: 0 }
+            Title { text: qsTr("Вид ноты"); topPadding: 0 }
+            Switch { objectName: "freshSwitch"; label: qsTr("Новый вид"); on: player.fresh; onClicked: player.setLook("skin", player.fresh ? "old" : "new") }
+            Note { width: parent.width; wrapMode: Text.Wrap; text: player.fresh ? qsTr("Фон живой, из конвертов выезжают диски. Выключишь — нота станет как раньше.") : qsTr("Сейчас прежний вид. Включишь — фон оживёт, а из обложек будут выезжать диски.") }
+            Row {
+                spacing: 10; visible: player.fresh
+                Repeater {
+                    model: [[qsTr("Пластинка"), "vinyl"], [qsTr("CD"), "cd"]]
+                    Card {
+                        id: mc
+                        required property var modelData
+                        objectName: "media-" + modelData[1]
+                        width: (col.width - 10) / 2; height: 122
+                        label: modelData[0]
+                        on: box.look.media === modelData[1]
+                        onClicked: player.setLook("media", modelData[1])
+                        Item {
+                            anchors.centerIn: parent; width: 122; height: 78
+                            Image { id: mim; visible: false; source: box.samples.length ? box.samples[0].pic : ""; sourceSize.width: 256; mipmap: true }
+                            ShaderEffect {
+                                width: 76 * pad; height: width; x: 78 - width / 2; y: 39 - height / 2
+                                fragmentShader: mc.modelData[1] === "vinyl" ? "shaders/vinyl.frag.qsb" : "shaders/disc.frag.qsb"
+                                property Image art: mim
+                                property real angle: 0.5
+                                property real speed: 0
+                                property real px: 1 / 76
+                                property real pad: 1.18
+                                property real has: mim.status === Image.Ready ? 1 : 0
+                                property real aspect: mim.implicitHeight > 0 ? mim.implicitWidth / mim.implicitHeight : 1
+                                property color tint: box.accent
+                            }
+                            Pic { n: 0; width: 78; height: 78; radius: 5 * player.roundCover }
+                        }
+                    }
+                }
+            }
+
+            Title { text: qsTr("Готовые") }
             Grid {
                 columns: 4; spacing: 10
                 Repeater {
@@ -393,9 +429,12 @@ FocusScope {
                         id: fc
                         required property string modelData
                         width: col.third; height: 46
-                        on: box.look.font === modelData
+                        // «Noto Sans» значит «обычный шрифт вида»: у нового это Commissioner, и второй раз его не показывать
+                        readonly property string real: modelData === "Noto Sans" ? player.plain : modelData
+                        visible: modelData !== "Commissioner" || player.plain !== "Commissioner"
+                        on: player.face === real
                         onClicked: player.setLook("font", modelData)
-                        Label { anchors.fill: parent; text: fc.modelData; font.family: fc.modelData; font.pixelSize: 15; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9 }
+                        Label { anchors.fill: parent; text: fc.real; font.family: fc.real; font.pixelSize: 15; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9 }
                     }
                 }
             }
@@ -585,6 +624,30 @@ FocusScope {
             }
             Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Сохранённая песня в следующий раз включается сразу и без интернета, места уходит не больше 2 ГБ. «Ничего не сохранять» сотрёт и то, что уже скачано.") }
 
+            Title { text: qsTr("ИИ-треки") }
+            Column {
+                id: aiCol; objectName: "aiBox"
+                readonly property var no: browser.noAi
+                property bool all: false             // список тех, кого спрятал список, раскрыт
+                width: parent.width; spacing: parent.spacing
+                onVisibleChanged: if (visible) no.look()
+                Switch { objectName: "aiHide"; label: qsTr("Не показывать ИИ-треки"); on: aiCol.no.on; onClicked: aiCol.no.setOn(!aiCol.no.on) }
+                Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Прячутся в похожих, поиске, на главной и в подборках YouTube Music. Твои файлы, плейлисты, библиотеку и историю нота не трогает. Попался ИИ — правая кнопка мыши по песне, «Это ИИ»: этого исполнителя больше не будет.") }
+                component Who: Item {                // исполнитель и «Вернуть»
+                    id: who
+                    required property var modelData
+                    width: aiCol.width; height: 40
+                    Label { anchors.verticalCenter: parent.verticalCenter; width: parent.width - bb.width - 12; text: who.modelData.name }
+                    Btn { id: bb; objectName: "aiBack"; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; height: 30; label: qsTr("Вернуть"); onClicked: aiCol.no.back(who.modelData.id) }
+                }
+                Note { visible: aiCol.no.on && aiCol.no.marked.length > 0; text: qsTr("Отмечены тобой:") }
+                Repeater { model: aiCol.no.on ? aiCol.no.marked : []; Who {} }
+                Btn { objectName: "aiMet"; visible: aiCol.no.on && aiCol.no.met.length > 0
+                    label: aiCol.all ? qsTr("Свернуть") : qsTr("Кого спрятал список: %1").arg(aiCol.no.met.length); onClicked: aiCol.all = !aiCol.all }
+                Repeater { model: aiCol.no.on && aiCol.all ? aiCol.no.met : []; Who {} }
+                Note { width: parent.width; wrapMode: Text.Wrap; text: qsTr("Кто ИИ, нота знает из открытого списка Soul Over AI (souloverai.com, лицензия CC BY 4.0, взяты только имена и каналы). Его составляют люди: в нём есть не все и бывают ошибки.") }
+            }
+
             Title { text: qsTr("Клипы") }
             Row {
                 spacing: 10
@@ -644,7 +707,7 @@ FocusScope {
                 Column { x: 8; y: 12; spacing: 8
                     Rectangle { width: 76; height: 18; radius: 5 * player.roundCard; color: Qt.alpha(box.accent, 0.25); border.color: Qt.alpha(box.accent, 0.7) }
                     Repeater { model: [qsTr("Моя музыка"), qsTr("Исполнитель"), qsTr("Альбом")]
-                        Label { required property string modelData; required property int index; width: 78; text: modelData; font.pixelSize: 11; font.bold: index === 0; color: index === 0 ? "#ffffff" : "#b0b0c0" } } }
+                        Label { required property string modelData; required property int index; width: 78; text: modelData; font.pixelSize: 11; font.bold: index === 0; color: index === 0 ? "#ffffff" : (player.fresh ? "#c4ffffff" : "#b0b0c0") } } }
             }
             Item {
                 anchors.left: ms.right; anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: mb.top; anchors.margins: 12; clip: true
@@ -667,7 +730,7 @@ FocusScope {
                     x: 52; width: parent.width - 100; height: 18; anchors.verticalCenter: parent.verticalCenter }
                 Rectangle { opacity: 1 - demoWave.part; x: 52; width: parent.width - 100; height: 4; radius: 2 * player.round; color: "#40ffffff"; anchors.verticalCenter: parent.verticalCenter
                     Rectangle { width: parent.width * 0.4; height: 4; radius: parent.radius; color: box.accent } }
-                Rectangle { anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; width: 24; height: 24; radius: 12 * player.roundBtn; color: box.accent
+                Rectangle { anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; width: 24; height: 24; radius: 12 * player.roundBtn; color: player.fresh ? box.hot : box.accent
                     Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "▶"; font.pixelSize: 10; color: "#0c0c12" } }
             }
         }
@@ -768,7 +831,7 @@ FocusScope {
                     }
                     Rectangle { anchors.fill: parent; radius: shot.radius; color: "transparent"; border.width: ta.containsMouse ? 2 : 1; border.color: ta.containsMouse ? box.accent : "#18ffffff" }
                 }
-                Label { anchors.top: shot.bottom; anchors.topMargin: 6; x: 4; width: shot.width - 8; text: tile.v.name; font.pixelSize: 13; color: tile.v.off ? "#80808f" : "#ececf4"; font.strikeout: tile.v.off }
+                Label { anchors.top: shot.bottom; anchors.topMargin: 6; x: 4; width: shot.width - 8; text: tile.v.name; font.pixelSize: 13; color: tile.v.off ? (player.fresh ? "#c4ffffff" : "#80808f") : "#ececf4"; font.strikeout: tile.v.off }
                 MouseArea { id: ta; anchors.fill: shot; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { box.forceActiveFocus(); player.vizToggle(tile.v.file) } }
             }
         }

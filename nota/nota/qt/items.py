@@ -65,6 +65,7 @@ class WaveView(QQuickPaintedItem):
         super().__init__(parent)
         self._peaks: list = []
         self._color = QColor("#ffffff")
+        self._color2 = QColor()           # задан — столбики переливаются от color к нему
 
     def _set_peaks(self, v):
         self._peaks = list(v or [])
@@ -79,18 +80,42 @@ class WaveView(QQuickPaintedItem):
     peaks = Property(list, lambda self: self._peaks, _set_peaks, notify=changed)
     color = Property(QColor, lambda self: self._color, _set_color, notify=changed)
 
-    def paint(self, p: QPainter):
-        w, h, src = self.width(), self.height(), self._peaks
-        n = int(w // 5)
+    def _set_color2(self, c):
+        self._color2 = QColor(c)
+        self.changed.emit()
+        self.update()
+
+    color2 = Property(QColor, lambda self: self._color2, _set_color2, notify=changed)
+
+    def geometryChange(self, new, old):
+        super().geometryChange(new, old)
+        if new.width() != old.width():
+            self.changed.emit()
+
+    def _heights(self):
+        """Столбики под ширину окна: на каждый — среднее своих кусочков волны."""
+        n, src = int(self.width() // 5), self._peaks
         if not src or n < 2:
-            return
-        # под ширину окна: на столбик — среднее своих кусочков волны
+            return []
         e = np.linspace(0, len(src), n + 1)
         cum = np.concatenate([[0.0], np.cumsum(src)])
-        v = np.diff(np.interp(e, np.arange(len(src) + 1), cum)) / np.diff(e)
+        return (np.diff(np.interp(e, np.arange(len(src) + 1), cum)) / np.diff(e)).tolist()
+
+    bars = Property(list, _heights, notify=changed)
+
+    def paint(self, p: QPainter):
+        w, h, v = self.width(), self.height(), self._heights()
+        n = len(v)
+        if not n:
+            return
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
         p.setBrush(self._color)
+        if self._color2.isValid() and self._color2.alpha():
+            g = QLinearGradient(0, 0, w, 0)
+            g.setColorAt(0, self._color)
+            g.setColorAt(1, self._color2)
+            p.setBrush(g)
         step = w / n
         for i, a in enumerate(v):
             bh = max(float(a) * h, 2.0)

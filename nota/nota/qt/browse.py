@@ -23,7 +23,8 @@ from PySide6.QtGui import QImage
 from PySide6.QtQuick import QQuickImageProvider
 
 from .. import library
-from .. import account, lyrics as lyr, update, ytm
+from .. import account, ai, lyrics as lyr, update, ytm
+from .noai import NoAi
 from ..i18n import LANG, T
 from .. import kind as KIND
 from ..win import WIN
@@ -309,6 +310,8 @@ class ThumbProvider(QQuickImageProvider):
             return cover_backdrop(pic, "#%02x%02x%02x" % pic.resize((1, 1), Image.BOX).getpixel((0, 0)))
         if data:
             img.loadFromData(data)
+            if 0 < requested.width() < 64:           # просят крошечную — на фон под мышью
+                img = img.scaledToWidth(requested.width(), Qt.SmoothTransformation)
         else:
             self.b.want_net(key)
         return img
@@ -317,6 +320,7 @@ class ThumbProvider(QQuickImageProvider):
 class Browser(QObject):
     viewChanged = Signal()
     cardChanged = Signal()
+    hereChanged = Signal()
     queueInfoChanged = Signal()
     _netDone = Signal(str)
     _wordsReady = Signal()
@@ -382,6 +386,7 @@ class Browser(QObject):
         self._streams: set = set()              # плейлисты, которые ещё дочитываются
         self.account = account.Account(self)
         self.account.switched.connect(self._on_account)
+        self.noai = NoAi(self)
         self._listsReady.connect(self._on_lists)
         self.lists = ListModel(["title", "sub", "id"])       # плейлисты аккаунта (слева)
         self._lists: list[dict] = []
@@ -457,7 +462,10 @@ class Browser(QObject):
         if KIND.MODE == "both":
             QTimer.singleShot(0, self, self.goHome)       # файлы могут читаться долго, а главная готова сразу
         self._linksGot.connect(self._on_links)
+        self.viewChanged.connect(self.hereChanged)
         self.viewChanged.connect(self.tabsChanged)          # другая страница — другой исполнитель
+
+    noAi = Property(QObject, lambda self: self.noai, constant=True)
 
     # ---------- поиск на YT Music ----------
     itself = Property(bool, lambda self: self._itself, notify=viewChanged)      # страница сменилась не от щелчка: «Настройки» остаётся открытым
@@ -469,7 +477,9 @@ class Browser(QObject):
 
         def who():
             try:
-                self._ytWho = (q, ytm.artists(q))
+                who = ytm.artists(q)
+                ai.learn((x["id"], x["title"]) for x in who)
+                self._ytWho = (q, [x for x in who if not ai.hidden(x["id"], x["title"])])
             except Exception as e:  # noqa: BLE001
                 print("nota: исполнители:", str(e)[:200])
 
@@ -479,6 +489,7 @@ class Browser(QObject):
             def films():
                 try:
                     film.extend(ytm.clips(q))
+                    ai.learn_tracks(film)
                 except Exception as e:  # noqa: BLE001
                     print("nota: клипы:", str(e)[:200])
             side = threading.Thread(target=who, daemon=True)
@@ -495,6 +506,7 @@ class Browser(QObject):
             side3.start()
             try:
                 got = ytm.search(q)
+                ai.learn_tracks(got)
             except Exception as e:  # noqa: BLE001
                 print("nota: поиск:", str(e)[:200])
                 got = None
@@ -509,6 +521,10 @@ class Browser(QObject):
             return
         self._busy = False
         got, film = got
+        found = len(got or [])
+        got, film = got and ai.sift(got), ai.sift(film)
+        if found and not got:
+            self.player.showToast(T("нашлись только ИИ-треки — они спрятаны"))
         have = {t.vid for t in got or []}
         self._ytClips = (q, self.index.add_files([t for t in film if t.vid not in have]))
         if got is None:
@@ -1027,7 +1043,7 @@ class Browser(QObject):
     def _again(self) -> dict | None:
         """Полка «Послушать ещё раз» — песни с YouTube, которые включали здесь."""
         ix = self.index
-        got = sorted((i for i in (range(len(ix.tracks)) if KIND.FILES else ix.kept) if ix.is_yt(i) and ix.tracks[i].played), key=lambda i: -ix.tracks[i].played)[:20]
+        got = sorted((i for i in (range(len(ix.tracks)) if KIND.FILES else ix.kept) if ix.is_yt(i) and ix.tracks[i].played and not (ai.on and ai.why(ix.tracks[i]) == "mine")), key=lambda i: -ix.tracks[i].played)[:20]
         rows = [dict(kind="song", id=t.vid, title=t.title, sub=t.artist, pic=ytm.sized(t.cover, 320), song=t.dump())
                 for t in (ix.tracks[i] for i in got)]
         return dict(title=T("Послушать ещё раз"), songs=False, items=rows, own=True) if rows else None
@@ -1058,6 +1074,7 @@ class Browser(QObject):
         def go():
             try:
                 got = ytm.home(params)
+                ai.learn_shelves(got)
                 for shelf in got:
                     for x in shelf["items"]:
                         x["pic"] = ytm.sized(x["pic"], 320)
@@ -1087,15 +1104,20 @@ class Browser(QObject):
         """keep — обновилось само, пока человек листает: остаться на том же месте."""
         put = self.home.merge if keep else self.home.set
         if self._mood:                          # «Послушать ещё раз» — только на обычной главной
-            put([x for x in shelves if not x.get("own")])
+            put(ai.sift_shelves([x for x in shelves if not x.get("own")]))
             return
         self._plain = [x for x in shelves if not x.get("own")]
+        shelves = ai.sift_shelves(shelves)
         first = None if any(x["title"] in ("Послушать ещё раз", "Послушайте ещё раз", "Listen again", "Послухати ще раз", "Слухати знову", "Прослухати ще раз") and not x.get("own") for x in shelves) else self._again()
         put(([first] if first else []) + shelves)
 
+    def _home_again(self):
+        """Те же полки ещё раз: сменилось «Послушать ещё раз» или кого не показывать."""
+        self._show_home(self._moodSeen.get(self._mood) or [x for x in self.home.items if not x.get("own")] if self._mood else self._plain, keep=True)
+
     def _home_top(self):
         """Открыть «Главную» сверху, не строя карточки заново: полки те же, меняется разве что «Послушать ещё раз»."""
-        self._show_home([x for x in self.home.items if not x.get("own")], keep=True)
+        self._home_again()
         self.toTop.emit(False)
 
     @Slot()
@@ -1134,6 +1156,7 @@ class Browser(QObject):
         def go():
             try:
                 got, moods = ytm.home(), ytm.HOME_MOODS
+                ai.learn_shelves(got)
                 for shelf in got:
                     for x in shelf["items"]:
                         x["pic"] = ytm.sized(x["pic"], 320)
@@ -1315,7 +1338,7 @@ class Browser(QObject):
     def _shelves(self, shelves):
         """В «Библиотеку» — и свои альбомы с диска, первой полкой."""
         if self._pageId != "library" or not self._loaded or not KIND.FILES:
-            return shelves
+            return shelves if self._pageId in ("library", "mine") else ai.sift_shelves(shelves, "artist")
         self._own = {}
         items = []
         for x in self.index.grid():
@@ -1449,12 +1472,59 @@ class Browser(QObject):
             self._seen[got["id"]] = got         # остальные песни допишутся в очередь
         self._send(self.index.add_files(got["tracks"]), how)
 
+    def _own_list(self, id) -> bool:
+        """Плейлист человека (свой или сохранённый) — в нём не прячем ничего. Списки ещё не пришли — считаем, что его."""
+        return id == "LM" or ytm.signed() and not self._lists or any(x["id"] == id for x in self._lists)
+
+    def _no_ai(self, id, got) -> dict:
+        """Подборка без ИИ-треков; в файл она пишется целиком. Из фонового потока."""
+        if not ai.on or self._own_list(id):
+            return got
+        ai.learn_tracks(got["tracks"])
+        return dict(got, tracks=ai.sift(got["tracks"]))
+
+    def aiTurned(self, more):
+        """Сменилось, кого прятать. more — спрятать ещё, иначе — вернуть."""
+        p, ix = self.player, self.index
+        here = self._pageId if self._view in ("album", "artist") else ""
+        self._seen = {k: v for k, v in self._seen.items() if k == here}      # другие подборки — заново
+        if more:
+            rows = p.upcoming()
+            keep = [r for r in rows if r[1] or r[0] not in p.auto or not ai.hide(ix.tracks[r[0]])]
+            if len(keep) < len(rows):
+                p._set_upcoming(keep)
+            ci = p.cur_idx()
+            if ci is not None and ix.is_yt(ci) and ci in p.auto and ai.hide(ix.tracks[ci]) and p.opos + 1 < len(p.order):
+                p.next()
+        if self.home.items:
+            self._home_again()
+        if self._view == "search" and self._remote[0] == self.query:
+            if more:
+                self._remote = (self.query, [i for i in self._remote[1] if not ai.hide(ix.tracks[i])])
+                self._ytClips = (self._ytClips[0], [i for i in self._ytClips[1] if not ai.hide(ix.tracks[i])])
+                self._ytWho = (self._ytWho[0], [x for x in self._ytWho[1] if not ai.hidden(x["id"], x["title"])])
+                self.search(self.query)
+            else:
+                self._ask_net()
+        elif self._view == "artist" and here not in ("library", "mine") and self.artistPage.items:
+            if got := self._seen.get(here):
+                self.artistPage.merge(self._disc_shelf(got["discs"]) if "discs" in got else self._shelves(got["shelves"]))
+        elif self._view == "album" and self._pageOurs and here and not self._own_list(here):
+            got = self._seen.get(here)
+            if more and got:
+                left = ai.sift(got["tracks"])
+                if len(left) < len(got["tracks"]):
+                    got["tracks"] = left
+                    self._show_tracks(ix.add_files(left), got["title"], self._page_sub(got), self._albumThumb)
+            elif got and not got.get("partial"):
+                self.refresh()
+
     def _stream(self, no, it, play, fresh):
         """Плейлист: запомненный — сразу, новый — по сотне, пока не кончится. В фоновом потоке."""
         id, login = it["id"], ytm._auth[0]
         old = ytm.load_list(id)
         if old and not fresh:
-            self._pageReady.emit(no, (old, play))
+            self._pageReady.emit(no, (self._no_ai(id, old), play))
         try:
             src = ytm.pages(id)
             got = next(src)
@@ -1464,13 +1534,13 @@ class Browser(QObject):
                 self._streams.add(id)
                 shown = dict(got, id=id, tracks=list(got["tracks"]))
                 shown["partial"] = got.get("more", False)
-                self._pageReady.emit(no, (shown, play))
+                self._pageReady.emit(no, (self._no_ai(id, shown), play))
             for rows in src:
                 if ytm._auth[0] != login:
                     return                    # сменили аккаунт
                 got["tracks"] += rows
                 if not old:
-                    self._moreReady.emit(id, rows)
+                    self._moreReady.emit(id, self._no_ai(id, dict(tracks=rows))["tracks"])
         except Exception as e:  # noqa: BLE001
             print("nota: плейлист:", str(e)[:200])
             if fresh or not (old or id in self._streams):
@@ -1484,11 +1554,11 @@ class Browser(QObject):
             return
         ytm.save_list(id, got)
         if fresh:
-            self._pageReady.emit(no, (got, play))
+            self._pageReady.emit(no, (self._no_ai(id, got), play))
         elif not old:
             self._moreReady.emit(id, None)
         elif [t.vid for t in old["tracks"]] != [t.vid for t in got["tracks"]]:
-            self._listReady.emit(id, got)
+            self._listReady.emit(id, self._no_ai(id, got))
 
     def _page_sub(self, got):
         n, mins = len(got["tracks"]), int(sum(t.duration for t in got["tracks"]) // 60)
@@ -1614,7 +1684,7 @@ class Browser(QObject):
                 self._fill_grid(self._focusRow)
             return
         if self._view == "home":
-            self._show_home([x for x in self.home.items if not x.get("own")], keep=True)
+            self._home_again()
 
     def _on_loaded(self):
         self._itself = True
@@ -1666,7 +1736,7 @@ class Browser(QObject):
             self.viewChanged.emit()
         elif self._view == "home":              # та же главная — без проявления заново
             self._header = "YouTube Music" if KIND.FILES else T("Главная")
-            self._show_home([x for x in self.home.items if not x.get("own")], keep=True)
+            self._home_again()
             self.viewChanged.emit()
         else:
             self.goHome()
@@ -1811,6 +1881,10 @@ class Browser(QObject):
         if it and it["kind"] != "song":
             if how == "open":
                 self._visit(it)
+            elif how == "ai":
+                self.noai.mark(it["id"], it["title"])
+            elif how == "noai":
+                self.noai.back(it["id"])
             elif how == "artist":
                 if it.get("who_id"):
                     self._visit(dict(kind="artist", id=it["who_id"], title=it.get("who") or "", sub="", pic="", song=None))
@@ -1845,6 +1919,9 @@ class Browser(QObject):
             return
         if song is not None and how in ("like", "unlike", "hate"):
             self._like(self.index.tracks[song].vid, "no" if how == "hate" else how == "like")
+            return
+        if song is not None and how in ("ai", "noai"):
+            self.noai.song(self.index.tracks[song], how)
             return
         if song is not None and how == "to:new":
             self._ask_name([self.index.tracks[song].vid])
@@ -1945,7 +2022,9 @@ class Browser(QObject):
                 mine += [[T("Снять «не нравится»"), "unlike"] if on == "no" else [T("Не нравится"), "hate"]]
                 if what == "track" and self._own_page():
                     mine += [[T("Убрать из этого плейлиста"), "unlist"]]
-                go = mine + ([[T("Добавить в плейлист  ›"), "lists"]] if self.ownLists() else []) + go
+                go = mine + self.noai.menu(self.index.tracks[song]) + ([[T("Добавить в плейлист  ›"), "lists"]] if self.ownLists() else []) + go
+            else:
+                go = self.noai.menu(self.index.tracks[song]) + go
             if what == "now":
                 return mix + go
             if what == "queue":
@@ -1956,7 +2035,7 @@ class Browser(QObject):
             it = self._home_item(int(what[5:]), row)
             if not it:
                 return []
-            return [[T("Открыть"), "open"]] + (many[:1] if it["kind"] == "artist" else many) + ([] if it["kind"] == "own" or not it["id"] else [[T("Скопировать ссылку"), "link"]])
+            return [[T("Открыть"), "open"]] + (many[:1] if it["kind"] == "artist" else many) + self.noai.menu_who(it) + ([] if it["kind"] == "own" or not it["id"] else [[T("Скопировать ссылку"), "link"]])
         return many if what in ("tile", "card") else []
 
     def _copy(self, url):
@@ -2228,6 +2307,7 @@ class Browser(QObject):
             p = it["idx"] == ci
             if p != it["playing"]:
                 self.tracks.update(row, playing=p)
+        self.hereChanged.emit()
 
     def _row_pics(self) -> bool:
         """Мини-обложки у песен: в поиске, «Истории» и плейлистах. В альбоме она одна на всех — не повторять."""
@@ -2363,6 +2443,7 @@ class Browser(QObject):
             self._follow(idxs[0], "artist")
         elif idxs:
             self.showArtist(idxs[0])
+    here = Property(bool, lambda self: any(it["playing"] for it in self.tracks.items), notify=hereChanged)      # играет песня с открытой страницы
     albumThumb = Property(str, lambda self: self._albumThumb, notify=viewChanged)
     info = Property(str, lambda self: self._info, notify=viewChanged)
     artistRow = Property(int, lambda self: self._artistRow, notify=viewChanged)

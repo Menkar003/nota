@@ -7,9 +7,11 @@ Rectangle {
     property int topInset: 40
     property bool solid: false        // поверх текста или сетки — фон плотнее
     readonly property color accent: player.accent
+    // надписи цвета обложки: в новом виде фон яркий, и сам цвет на нём терялся бы (красное на красном)
+    readonly property color mark: player.fresh ? Qt.hsla(Math.max(0, accent.hslHue), accent.hslSaturation < 0.08 ? 0 : 0.95, 0.80, 1) : Qt.lighter(accent, 1.5)
     property var menu
     readonly property var now: browser.queueNow
-    readonly property string fontName: player.look.font
+    readonly property string fontName: player.face
     readonly property int rowH: 52
     signal gone                       // ушли на страницу исполнителя
     function openWho(what, row) { gone(); browser.act(what, row, "artist"); player.setPage("library") }
@@ -44,7 +46,7 @@ Rectangle {
     Rectangle {     // играет сейчас
         id: nowBox
         x: 12; y: ttl.y + 42; width: parent.width - 24; height: 72; radius: 12 * player.roundCard
-        color: Qt.alpha(qp.accent, 0.22)
+        color: player.fresh ? "#24ffffff" : Qt.alpha(qp.accent, 0.22)
         Pic { x: 10; anchors.verticalCenter: parent.verticalCenter; width: 52; height: 52; source: qp.now.thumb || "" }
         Column {
             x: 74; width: parent.width - 110; anchors.verticalCenter: parent.verticalCenter; spacing: 1
@@ -54,8 +56,8 @@ Rectangle {
                     hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: qp.openWho("now", 0) } }
         }
         Text { textFormat: Text.PlainText; anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
-            visible: !player.paused; text: "♪"; color: Qt.lighter(qp.accent, 1.5); font.pixelSize: 16 }
-        PauseMark { visible: player.paused; anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter; color: Qt.lighter(qp.accent, 1.5) }
+            visible: !player.paused; text: "♪"; color: (player.fresh ? qp.mark : Qt.lighter(qp.accent, 1.5)); font.pixelSize: 16 }
+        PauseMark { visible: player.paused; anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter; color: qp.mark }
     }
 
     ListView {
@@ -93,7 +95,7 @@ Rectangle {
             leftPadding: 8; topPadding: 12; bottomPadding: 6
             text: section
             elide: Text.ElideRight
-            color: "#9a9ab0"
+            color: (player.fresh ? "#c4ffffff" : "#9a9ab0")
             font.family: qp.fontName; font.pixelSize: 12; font.weight: Font.DemiBold
         }
         delegate: Rectangle {
@@ -115,23 +117,23 @@ Rectangle {
                 x: rh.hovered ? 82 : 58; width: parent.width - x - 56; anchors.verticalCenter: parent.verticalCenter
                 Behavior on x { NumberAnimation { duration: 110 } }
                 Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: row.title; color: "#ececf4"; font.family: qp.fontName; font.pixelSize: 14 }
-                Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: row.artist; objectName: "queueWho"; color: rwm.containsMouse ? "#ffffff" : "#8a8aa0"; font.underline: rwm.containsMouse; font.family: qp.fontName; font.pixelSize: 12
+                Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: row.artist; objectName: "queueWho"; color: rwm.containsMouse ? "#ffffff" : (player.fresh ? "#c4ffffff" : "#8a8aa0"); font.underline: rwm.containsMouse; font.family: qp.fontName; font.pixelSize: 12
                 MouseArea { id: rwm; width: Math.min(parent.width, parent.implicitWidth); height: parent.height; enabled: parent.text !== ""
                     hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: qp.openWho("queue", row.index) } }
             }
             Text { textFormat: Text.PlainText; visible: !rh.hovered; anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
-                text: row.dur; color: "#8a8aa0"; font.pixelSize: 12 }
+                text: row.dur; color: (player.fresh ? "#c4ffffff" : "#8a8aa0"); font.pixelSize: 12 }
             Text { textFormat: Text.PlainText;
                 visible: rh.hovered
                 anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
-                text: "✕"; color: xm.containsMouse ? "#ffffff" : "#b0b0c4"; font.pixelSize: 15
+                text: "✕"; color: xm.containsMouse ? "#ffffff" : (player.fresh ? "#c4ffffff" : "#b0b0c4"); font.pixelSize: 15
                 MouseArea { id: xm; anchors.fill: parent; anchors.margins: -10; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: player.queueRemove(row.index) }
             }
             Text { textFormat: Text.PlainText;
                 visible: rh.hovered || grip.pressed
                 x: 8; anchors.verticalCenter: parent.verticalCenter
-                text: "⠿"; color: "#b0b0c4"; font.pixelSize: 17
+                text: "⠿"; color: (player.fresh ? "#c4ffffff" : "#b0b0c4"); font.pixelSize: 17
                 MouseArea {
                     id: grip
                     anchors.fill: parent; anchors.margins: -8
@@ -176,7 +178,7 @@ Rectangle {
             visible: list.from >= 0 && list.to !== list.from && list.to !== list.from + 1
             y: list.mark - 1; x: 4; z: 5
             width: list.width - 8; height: 2; radius: 1 * player.round
-            color: Qt.lighter(qp.accent, 1.5)
+            color: (player.fresh ? qp.mark : Qt.lighter(qp.accent, 1.5))
         }
     }
     Text { textFormat: Text.PlainText;
@@ -185,7 +187,7 @@ Rectangle {
         y: list.y + 40
         horizontalAlignment: Text.AlignHCenter
         text: player.autoCan && player.autoplay ? qsTr("Подбираю похожие…") : qsTr("Дальше пусто.\nНаведи на песню и нажми значок справа.")
-        color: "#8a8aa0"; font.family: qp.fontName; font.pixelSize: 13
+        color: (player.fresh ? "#c4ffffff" : "#8a8aa0"); font.family: qp.fontName; font.pixelSize: 13
     }
 
     Item {      // какие похожие подбирать
@@ -232,20 +234,20 @@ Rectangle {
         width: parent.width; height: 48; anchors.bottom: parent.bottom
         visible: list.count > 0
         Rectangle { width: parent.width; height: 1; color: "#14ffffff" }
-        Text { textFormat: Text.PlainText; x: 20; anchors.verticalCenter: parent.verticalCenter; text: browser.queueTotal; color: "#a0a0b4"; font.family: qp.fontName; font.pixelSize: 12; width: parent.width - 20 - 188; elide: Text.ElideRight }
+        Text { textFormat: Text.PlainText; x: 20; anchors.verticalCenter: parent.verticalCenter; text: browser.queueTotal; color: (player.fresh ? "#c4ffffff" : "#a0a0b4"); font.family: qp.fontName; font.pixelSize: 12; width: parent.width - 20 - 188; elide: Text.ElideRight }
         Text { textFormat: Text.PlainText;
             objectName: "saveQueueBtn"
             visible: browser.accountObj.state === "in" && player.autoCan
             anchors.right: clearT.left; anchors.rightMargin: 18; anchors.verticalCenter: parent.verticalCenter
             text: qsTr("Сохранить")
-            color: sv.containsMouse ? "#ffffff" : Qt.lighter(qp.accent, 1.5); font.family: qp.fontName; font.pixelSize: 13; font.bold: true
+            color: sv.containsMouse ? "#ffffff" : (player.fresh ? qp.mark : Qt.lighter(qp.accent, 1.5)); font.family: qp.fontName; font.pixelSize: 13; font.bold: true
             MouseArea { id: sv; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.saveQueue() }
         }
         Text { textFormat: Text.PlainText;
             id: clearT
             anchors.right: parent.right; anchors.rightMargin: 20; anchors.verticalCenter: parent.verticalCenter
             text: qsTr("Очистить")
-            color: cl.containsMouse ? "#ffffff" : Qt.lighter(qp.accent, 1.5); font.family: qp.fontName; font.pixelSize: 13; font.bold: true
+            color: cl.containsMouse ? "#ffffff" : (player.fresh ? qp.mark : Qt.lighter(qp.accent, 1.5)); font.family: qp.fontName; font.pixelSize: 13; font.bold: true
             MouseArea { id: cl; anchors.fill: parent; anchors.margins: -10; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: player.queueClear() }
         }
     }

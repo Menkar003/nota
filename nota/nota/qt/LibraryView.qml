@@ -22,6 +22,16 @@ Item {
     property real queueW: 0        // сколько займёт открытая очередь; 0 — она ложится поверх
     property int insetTarget: 0    // сколько будет занято
     property int topInset: 0       // место под шапку окна
+    // новый вид (player.fresh): поворот пластинки, сочный цвет обложки, картинка плитки под мышью — для фона
+    // надписи цвета обложки: в новом виде фон яркий, и сам цвет на нём терялся бы (красное на красном)
+    readonly property color mark: player.fresh ? Qt.hsla(Math.max(0, accent.hslHue), accent.hslSaturation < 0.08 ? 0 : 0.95, 0.80, 1) : Qt.lighter(accent, 1.5)
+    readonly property bool discSeen: headDisc.visible
+    property real spin: 0
+    property color hot: accent
+    property color hotInk: "#0c0c12"
+    property string hoverPic: ""
+    property Item hoverTile: null
+    function tint(tile, pic) { if (pic !== "") { hoverTile = tile; hoverPic = pic } else if (hoverTile === tile) { hoverTile = null; hoverPic = "" } }
     // Ширина, под которую обрезаются надписи: пока очередь едет, она не меняется (сразу «с очередью»).
     // Обрезать все строки заново на каждом кадре нельзя: рывки.
     readonly property real calmW: wholeW - (inset > 0 ? queueW : 0)
@@ -30,7 +40,7 @@ Item {
     // после очереди — все полки разом, 90–160 мс, и следующее нажатие попадало в эту заминку.
     readonly property color accent: player.accent
     property var menu                   // меню правой кнопки, общее на всё окно (SongMenu в Main)
-    readonly property string fontName: player.look.font
+    readonly property string fontName: player.face
     property alias searchField: search
     signal keyPressed(var e)
     property int hoverRow: -1      // песня под мышкой (клавиша O — показать её файл)
@@ -67,6 +77,9 @@ Item {
         anchors.bottomMargin: lib.barH
         color: Qt.rgba(0, 0, 0, player.look.side)
 
+        Text { textFormat: Text.PlainText; visible: player.fresh && lib.topInset > 0; x: 20; y: 7; text: "нота"
+            color: "#ffffff"; font.family: lib.fontName; font.pixelSize: 21; font.weight: Font.Bold }
+
         TextField {
             id: search
             x: 16; y: lib.topInset > 0 ? lib.topInset + 4 : 16
@@ -76,7 +89,7 @@ Item {
             // цвет от обложки, меняется плавно вместе с фоном
             property color tone: lib.accent
             Behavior on tone { ColorAnimation { duration: 700 } }
-            placeholderTextColor: Qt.tint("#9a9aa6", Qt.alpha(tone, 0.3))
+            placeholderTextColor: Qt.tint((player.fresh ? "#c4ffffff" : "#9a9aa6"), Qt.alpha(tone, 0.3))
             color: "#e8e8f0"
             selectionColor: tone
             font.family: lib.fontName
@@ -122,10 +135,13 @@ Item {
                     readonly property bool own: browser.pageId === "library" || browser.pageId === "history" || browser.pageId === "mine"
                     readonly property bool sel: browser.files && modelData[1] === "home" ? browser.yt && !own : browser.files && modelData[1] === "grid" ? !browser.yt
                         : modelData[1] === "home" || modelData[1] === "grid" ? browser.view === modelData[1] : browser.pageId === modelData[1]
-                    width: nav.width; height: 40
-                    color: sel ? Qt.alpha(lib.accent, 0.22) : nm.containsMouse ? "#12ffffff" : "transparent"
-                    Rectangle { width: 3; height: parent.height; color: lib.accent; visible: nrow.sel }
-                    Text { textFormat: Text.PlainText; x: 18; anchors.verticalCenter: parent.verticalCenter; text: nrow.modelData[0]
+                    readonly property bool soft: player.fresh       // новый вид: значок и скруглённая подложка
+                    x: soft ? 10 : 0; width: nav.width - x * 2; height: 40; radius: soft ? 10 * player.roundCard : 0
+                    color: sel ? soft ? "#26ffffff" : Qt.alpha(lib.accent, 0.22) : nm.containsMouse ? "#12ffffff" : "transparent"
+                    Rectangle { width: 3; height: parent.height; color: lib.accent; visible: nrow.sel && !nrow.soft }
+                    Loader { active: nrow.soft; x: 12; anchors.verticalCenter: parent.verticalCenter; sourceComponent: QIcon { color: nrow.sel ? lib.hot : "#c8c8d8"
+                        kind: ({ home: browser.files ? "tube" : "home", grid: browser.files ? "disc" : "clock", library: "shelf", history: "clock", mine: "heart" })[nrow.modelData[1]] || "disc" } }
+                    Text { textFormat: Text.PlainText; x: nrow.soft ? 42 : 18; anchors.verticalCenter: parent.verticalCenter; text: nrow.modelData[0]
                         color: nrow.sel ? "#ffffff" : "#c8c8d8"; font.family: lib.fontName; font.pixelSize: 15; font.bold: true }
                     MouseArea { id: nm; anchors.fill: parent; hoverEnabled: true
                         onClicked: { var go = lib.focusContent; search.text = ""; var k = nrow.modelData[1]; if (k === "home") browser.goHome(); else if (k === "library") browser.openLibrary(); else if (k === "history") browser.openHistory(); else if (k === "mine") browser.openMine(); else browser.selectArtist(0); go() } }
@@ -147,7 +163,7 @@ Item {
             model: browser.listsModel
             header: Item {        // новый плейлист
                 width: ListView.view.width; height: 38
-                Text { textFormat: Text.PlainText; x: 18; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Плейлисты"); color: "#7a7a90"; font.family: lib.fontName; font.pixelSize: 13; font.weight: Font.DemiBold }
+                Text { textFormat: Text.PlainText; x: 18; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Плейлисты"); color: (player.fresh ? "#a4ffffff" : "#7a7a90"); font.family: lib.fontName; font.pixelSize: 13; font.weight: Font.DemiBold }
                 Rectangle {
                     objectName: "newListBtn"
                     anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
@@ -168,7 +184,7 @@ Item {
                 width: ListView.view.width
                 height: sub !== "" ? 50 : 38
                 readonly property bool sel: browser.pageId === id
-                color: sel ? Qt.alpha(lib.accent, 0.22) : lm.containsMouse ? "#12ffffff" : "transparent"
+                color: sel ? (player.fresh ? "#26ffffff" : Qt.alpha(lib.accent, 0.22)) : lm.containsMouse ? "#12ffffff" : "transparent"
                 Rectangle { width: 3; height: parent.height; color: lib.accent; visible: lrow.sel }
                 Column {
                     x: 18; width: parent.width - 34
@@ -176,7 +192,7 @@ Item {
                     Text { width: parent.width; elide: Text.ElideRight; text: lrow.title; textFormat: Text.PlainText
                         color: lrow.sel ? "#ffffff" : "#c8c8d8"; font.family: lib.fontName; font.pixelSize: 14; font.bold: lrow.index === 0 }
                     Text { width: parent.width; elide: Text.ElideRight; visible: lrow.sub !== ""; text: lrow.sub; textFormat: Text.PlainText
-                        color: "#7a7a90"; font.family: lib.fontName; font.pixelSize: 12 }
+                        color: (player.fresh ? "#a4ffffff" : "#7a7a90"); font.family: lib.fontName; font.pixelSize: 12 }
                 }
                 MouseArea { id: lm; anchors.fill: parent; hoverEnabled: true
                     onClicked: { var go = lib.focusContent; search.text = ""; browser.openList(lrow.index); go() } }
@@ -230,7 +246,7 @@ Item {
             height: 38
             verticalAlignment: Text.AlignVCenter
             text: qsTr("Сообщить")
-            color: rm.containsMouse ? "#ffffff" : "#8a8aa0"
+            color: rm.containsMouse ? "#ffffff" : (player.fresh ? "#c4ffffff" : "#8a8aa0")
             font.family: lib.fontName; font.pixelSize: 13
             MouseArea { id: rm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { player.shotReady(lib.Window.window); reportBox.open() } }
         }
@@ -242,7 +258,7 @@ Item {
             height: 38
             verticalAlignment: Text.AlignVCenter
             text: qsTr("Настройки")
-            color: vm.containsMouse ? "#ffffff" : "#8a8aa0"
+            color: vm.containsMouse ? "#ffffff" : (player.fresh ? "#c4ffffff" : "#8a8aa0")
             font.family: lib.fontName; font.pixelSize: 13
             MouseArea { id: vm; anchors.fill: parent; anchors.leftMargin: -12; anchors.rightMargin: -12; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: lookBox.shown ? lookBox.close() : lookBox.open() }
         }
@@ -269,7 +285,7 @@ Item {
                 height: index === 0 ? 0 : 34          // «все» — это «Моя музыка» выше
                 visible: index > 0
                 readonly property bool sel: index === browser.artistRow && index > 0 && browser.view === "grid"
-                color: sel ? Qt.alpha(lib.accent, 0.22) : am.containsMouse ? "#12ffffff" : "transparent"
+                color: sel ? (player.fresh ? "#26ffffff" : Qt.alpha(lib.accent, 0.22)) : am.containsMouse ? "#12ffffff" : "transparent"
                 Rectangle { width: 3; height: parent.height; color: lib.accent; visible: arow.sel }
                 Text { textFormat: Text.PlainText;
                     x: 18
@@ -287,7 +303,7 @@ Item {
                     anchors.rightMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
                     text: arow.n
-                    color: "#6a6a80"
+                    color: (player.fresh ? "#a4ffffff" : "#6a6a80")
                     font.pixelSize: 12
                 }
                 MouseArea {
@@ -317,7 +333,7 @@ Item {
         // место под надписи и их размер, когда очередь доедет: в пути надписи только сдвигаются и уменьшаются
         readonly property real calmBig: bigAt(lib.calmW)
         readonly property real calmCol: Math.max(40, lib.calmW - side.width - headBtns.width - 48
-            - (headThumb.visible ? headThumb.x + 84 + 116 * calmBig + 18 : backBtn.visible ? backBtn.x + backBtn.width + 18 : 32))
+            - (headThumb.visible ? headThumb.x + (84 + 116 * calmBig) * (1 + headThumb.peek) + 18 + 8 * (headDisc.can ? 1 : 0) : backBtn.visible ? backBtn.x + backBtn.width + 18 : 32))
         // тесно (узкое окно или рядом очередь) — кнопки короче: иначе они съедали название и накрывали «назад»
         readonly property bool tight: lib.calmW - side.width < (browser.pageId === "history" ? 800 : 700)
         function calmWidth(small) { return Math.floor(calmCol / (small + (1 - small) * calmBig)) }
@@ -333,13 +349,30 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             anchors.verticalCenterOffset: -head.extra / 2
             text: "‹"
-            color: bm.containsMouse ? "#ffffff" : "#a0a0b8"
+            color: bm.containsMouse ? "#ffffff" : (player.fresh ? "#c4ffffff" : "#a0a0b8")
             font.pixelSize: 40
             MouseArea { id: bm; anchors.fill: parent; anchors.margins: -10; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                 onClicked: { browser.back(); lib.focusContent() } }
         }
+        Platter {        // новый вид: пластинка выезжает из конверта, пока играет этот альбом
+            id: headDisc
+            objectName: "headDisc"
+            readonly property bool can: player.fresh && head.album && browser.view === "album" && headThumb.visible
+            property real out: can ? (browser.here && !player.paused && !player.ended ? 0.46 : 0.10) : 0
+            Behavior on out { enabled: lib.visible; NumberAnimation { duration: 900; easing.type: Easing.InOutCubic } }
+            visible: can
+            width: headThumb.width * 0.955; height: width
+            x: headThumb.x + headThumb.width * out + (headThumb.width - width) / 2
+            anchors.verticalCenter: headThumb.verticalCenter
+            scale: headThumb.scale
+            transformOrigin: Item.Left
+            source: can ? browser.albumThumb : ""
+            accent: lib.accent
+            turned: lib.spin
+        }
         Image {
             id: headThumb
+            readonly property real peek: headDisc.can ? 0.46 : 0       // место под выехавшую пластинку занято всегда: надписи не прыгают
             visible: head.album && status === Image.Ready
             x: backBtn.visible ? 64 : 28
             anchors.verticalCenter: parent.verticalCenter
@@ -356,7 +389,7 @@ Item {
             opacity: lib.fade
             transform: Translate { x: lib.slide * 0.6 }
             anchors.left: headThumb.visible ? headThumb.right : (backBtn.visible ? backBtn.right : parent.left)
-            anchors.leftMargin: headThumb.visible ? 18 : (backBtn.visible ? 18 : 32)
+            anchors.leftMargin: headThumb.visible ? 18 + (headDisc.can ? headThumb.width * headThumb.peek + 8 : 0) : (backBtn.visible ? 18 : 32)
             anchors.right: headBtns.left
             anchors.rightMargin: 16
             anchors.verticalCenter: parent.verticalCenter
@@ -369,7 +402,8 @@ Item {
                 text: browser.loaded ? browser.header : qsTr("Читаю библиотеку…")
                 color: "#ffffff"
                 font.family: lib.fontName
-                font.pixelSize: 40
+                font.pixelSize: player.fresh ? 48 : 40
+                fontSizeMode: player.fresh ? Text.HorizontalFit : Text.FixedSize; minimumPixelSize: 28       // длинное название сначала мельче, потом обрезается
                 font.weight: Font.Bold
                 elide: Text.ElideRight
             }
@@ -399,7 +433,7 @@ Item {
                     x: subWho.width
                     width: Math.max(0, subRow.width - x)
                     text: browser.sub.slice(browser.subWho.length)
-                    color: "#b4b4c6"
+                    color: (player.fresh ? "#c4ffffff" : "#b4b4c6")
                     font.family: lib.fontName
                     font.pixelSize: 16
                     elide: Text.ElideRight
@@ -412,7 +446,7 @@ Item {
                 visible: head.album && text !== ""
                 topPadding: head.mix(2, 10)
                 text: browser.info
-                color: Qt.lighter(lib.accent, 1.5)
+                color: (player.fresh ? lib.mark : Qt.lighter(lib.accent, 1.5))
                 font.family: lib.fontName
                 font.pixelSize: 14
                 elide: Text.ElideRight
@@ -472,14 +506,15 @@ Item {
                     height: 38
                     QIcon { visible: parent.icon; anchors.centerIn: parent; kind: "shuffle"; color: "#e0e0ee" }
                     radius: 19 * player.roundBtn
-                    color: modelData[1] === "play" ? (hb.containsMouse ? Qt.lighter(lib.accent, 1.15) : lib.accent)
+                    color: player.fresh ? (modelData[1] === "play" ? (hb.containsMouse ? Qt.lighter(lib.hot, 1.12) : lib.hot) : hb.containsMouse ? "#34ffffff" : "#1effffff")
+                         : modelData[1] === "play" ? (hb.containsMouse ? Qt.lighter(lib.accent, 1.15) : lib.accent)
                                                    : (hb.containsMouse ? "#2c2c40" : "#20202e")
                     Text { textFormat: Text.PlainText;
                         id: bt
                         anchors.centerIn: parent
                         visible: !parent.icon
                         text: head.tight && modelData[1] === "play" ? "▶" : modelData[0]
-                        color: modelData[1] === "play" ? "#0c0c12" : "#e0e0ee"
+                        color: modelData[1] === "play" ? player.fresh ? lib.hotInk : "#0c0c12" : "#e0e0ee"
                         font.family: lib.fontName
                         font.pixelSize: 14
                         font.bold: true
@@ -667,10 +702,25 @@ Item {
                 y: tile.k === 0 ? 0 : ((tile.row - grid.rBig) * (grid.bigW + 58) - (tile.row - grid.rSmall) * (grid.smallW + 58)) * tile.k
             }
             readonly property bool focused: GridView.isCurrentItem && grid.activeFocus
+            // новый вид: у играющего альбома и под мышью из конверта выглядывает пластинка
+            readonly property bool open: player.fresh && (playing || over)
+            readonly property bool over: ta.containsMouse || pb.containsMouse
+            readonly property int way: index % grid.cols === grid.cols - 1 ? -1 : 1       // у правого края — влево, иначе обрежется
+            z: open ? (over ? 2 : 1) : 0
+            onOverChanged: lib.tint(tile, player.fresh && over ? thumb : "")
+            Component.onDestruction: lib.tint(tile, "")
+            property real out: open ? (over ? 0.30 : 0.22) : 0
+            Behavior on out { NumberAnimation { duration: 340; easing.type: Easing.OutCubic } }
+            Loader {
+                active: player.fresh && (tile.open || tile.out > 0.001)
+                x: 12 + tile.s * tile.zoom * (0.025 + tile.out * tile.way); y: 8 + tile.s * tile.zoom * 0.025
+                width: tile.s * tile.zoom * 0.95; height: width
+                sourceComponent: Platter { source: tile.thumb; pixels: 320; accent: lib.accent; turned: tile.playing ? lib.spin : 0 }
+            }
 
             // стопка изданий — листы позади
             Repeater {
-                model: tile.kind === "editions" ? 2 : 0
+                model: tile.kind === "editions" || player.fresh && tile.kind === "collection" ? 2 : 0
                 Rectangle {
                     required property int index
                     x: 12 + (2 - index) * 5; y: 8 - (2 - index) * 5
@@ -688,7 +738,7 @@ Item {
                 radius: 8 * player.roundCover
                 color: Qt.hsla(tile.hue, 0.45, 0.2, 1)
                 transform: Scale { xScale: tile.zoom; yScale: tile.zoom }
-                scale: ta.containsMouse ? 1.03 : 1
+                scale: ta.containsMouse && !player.fresh ? 1.03 : 1
                 Behavior on scale { NumberAnimation { duration: 140 } }
                 Text { textFormat: Text.PlainText;
                     anchors.centerIn: parent
@@ -702,18 +752,18 @@ Item {
                     anchors.fill: parent
                     radius: 8 * player.roundCover
                     color: "transparent"
-                    border.width: tile.playing || tile.focused ? 3 : 0
+                    border.width: tile.playing && !player.fresh || tile.focused ? 3 : 0
                     border.color: tile.focused ? "#ffffff" : lib.accent
                 }
                 Rectangle {   // значок «играет»
-                    visible: tile.playing
+                    visible: tile.playing && !player.fresh
                     anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 8
                     width: 28; height: 28; radius: 14 * player.roundBtn
                     color: lib.accent
                     Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "♪"; color: "#0c0c12"; font.pixelSize: 15; font.bold: true }
                 }
                 Rectangle {   // подпись «стопка» / «коллекция»
-                    visible: tile.kind !== "album"
+                    visible: tile.kind !== "album" && !player.fresh
                     anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
                     width: kt.implicitWidth + 14; height: 22; radius: 11 * player.roundBtn
                     color: Qt.rgba(0, 0, 0, 0.65)
@@ -724,7 +774,7 @@ Item {
                     id: playBtn
                     anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 10
                     width: 44; height: 44; radius: 22 * player.roundBtn
-                    color: pb.containsMouse ? Qt.lighter(lib.accent, 1.2) : lib.accent
+                    color: player.fresh ? (pb.containsMouse ? Qt.lighter(lib.hot, 1.12) : lib.hot) : pb.containsMouse ? Qt.lighter(lib.accent, 1.2) : lib.accent
                     opacity: ta.containsMouse || pb.containsMouse ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: 150 } }
                     Text { textFormat: Text.PlainText; anchors.centerIn: parent; anchors.horizontalCenterOffset: 2; text: "▶"; color: "#0c0c12"; font.pixelSize: 18 }
@@ -751,7 +801,7 @@ Item {
                 transform: Translate { y: tile.grow }
                 width: tile.s
                 text: tile.title
-                color: tile.playing ? Qt.lighter(lib.accent, 1.3) : "#ececf4"
+                color: tile.playing ? (player.fresh ? lib.mark : Qt.lighter(lib.accent, 1.3)) : "#ececf4"
                 font.family: lib.fontName
                 font.pixelSize: 14
                 font.bold: true
@@ -763,7 +813,7 @@ Item {
                 width: tile.s
                 objectName: "tileSub"
                 text: tile.sub
-                color: tsm.containsMouse ? "#ffffff" : "#8a8aa0"
+                color: tsm.containsMouse ? "#ffffff" : (player.fresh ? "#c4ffffff" : "#8a8aa0")
                 font.underline: tsm.containsMouse
                 font.family: lib.fontName
                 font.pixelSize: 12
@@ -861,7 +911,7 @@ Item {
             Text { textFormat: Text.PlainText; x: 16; anchors.verticalCenter: parent.verticalCenter; width: parent.width * 0.6; elide: Text.ElideRight; text: pick.label
                 color: "#ececf4"; font.family: lib.fontName; font.pixelSize: 15; font.weight: Font.DemiBold }
             Text { textFormat: Text.PlainText; anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter; text: pick.note
-                color: "#8a8aa0"; font.family: lib.fontName; font.pixelSize: 12 }
+                color: (player.fresh ? "#c4ffffff" : "#8a8aa0"); font.family: lib.fontName; font.pixelSize: 12 }
             MouseArea { id: pkm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: pick.clicked() }
         }
         contentItem: Column {
@@ -869,12 +919,12 @@ Item {
             readonly property string st: accBox.acc.state
             Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; color: "#ffffff"; font.family: lib.fontName; font.pixelSize: 20; font.bold: true
                 text: parent.st === "in" ? accBox.acc.name : parent.st === "choose" ? qsTr("Какой аккаунт?") : qsTr("Войти в YouTube Music") }
-            Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; color: "#b4b4c6"; font.family: lib.fontName; font.pixelSize: 13
+            Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; color: (player.fresh ? "#c4ffffff" : "#b4b4c6"); font.family: lib.fontName; font.pixelSize: 13
                 visible: parent.st !== "choose"
                 text: parent.st === "in" ? (accBox.acc.handle ? accBox.acc.handle + "  ·  " : "") + qsTr("вход из ") + accBox.acc.browserName
                     : parent.st === "busy" ? qsTr("Читаю вход из ") + accBox.acc.browserName + "…"
                     : accBox.found.length ? qsTr("Выбери браузер, где ты уже вошёл в music.youtube.com. Нота возьмёт вход оттуда, пароль ей не нужен.") : accBox.acc.foxOnly ? qsTr("Нужен Firefox: войди в нём на music.youtube.com и открой это окошко снова.") : qsTr("Не нашёл ни одного браузера с профилем.") }
-            Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; visible: accBox.acc.foxOnly && parent.st === "out"; color: "#b4b4c6"; font.family: lib.fontName; font.pixelSize: 13
+            Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; visible: accBox.acc.foxOnly && parent.st === "out"; color: (player.fresh ? "#c4ffffff" : "#b4b4c6"); font.family: lib.fontName; font.pixelSize: 13
                 text: qsTr("В Windows это работает только с Firefox: Chrome, Edge и Brave не отдают вход другим программам.") }
             Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; visible: accBox.acc.error !== "" && parent.st === "out"; text: accBox.acc.error
                 color: "#ff9d8a"; font.family: lib.fontName; font.pixelSize: 13 }
@@ -883,7 +933,7 @@ Item {
             Repeater { model: parent.st === "choose" ? accBox.acc.choices : []
                 Pick { required property var modelData; required property int index; label: modelData.name; note: modelData.handle; onClicked: accBox.acc.choose(index) } }
             Pick { visible: parent.st === "in"; label: qsTr("Выйти"); note: qsTr("в браузере вход останется"); onClicked: { accBox.acc.logout(); accBox.close() } }
-            Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; color: "#7a7a90"; font.family: lib.fontName; font.pixelSize: 12; visible: parent.st === "out"
+            Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; color: (player.fresh ? "#a4ffffff" : "#7a7a90"); font.family: lib.fontName; font.pixelSize: 12; visible: parent.st === "out"
                 text: qsTr("Вход хранится только в памяти, на диск не пишется. Доступ неофициальный: YouTube его не одобряет и в теории может ограничить аккаунт.") }
         }
     }
@@ -929,7 +979,7 @@ Item {
                 width: parent.width; height: 96; radius: 8 * player.roundCard; color: "#18ffffff"
                 border.color: words.activeFocus ? lib.accent : "#20ffffff"
                 TextArea { id: words; objectName: "reportWords"; anchors.fill: parent; wrapMode: TextArea.Wrap; color: "#ececf4"
-                    placeholderText: reportBox.asks[reportBox.kind]; placeholderTextColor: "#8a8aa0"
+                    placeholderText: reportBox.asks[reportBox.kind]; placeholderTextColor: (player.fresh ? "#c4ffffff" : "#8a8aa0")
                     Keys.onPressed: function (e) { if (e.matches(StandardKey.Paste) && player.shotPaste()) e.accepted = true }
                     font.family: lib.fontName; font.pixelSize: 14; background: null }
                 DropArea { anchors.fill: parent; onEntered: function (d) { d.accepted = d.hasUrls }
@@ -961,11 +1011,11 @@ Item {
                             onClicked: { player.shotDrop(); words.forceActiveFocus() } }
                     }
                 }
-                Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; wrapMode: Text.Wrap; color: "#9a9aac"; font.family: lib.fontName; font.pixelSize: 12
+                Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; wrapMode: Text.Wrap; color: (player.fresh ? "#c4ffffff" : "#9a9aac"); font.family: lib.fontName; font.pixelSize: 12
                     width: parent.width - parent.spacing - (shotImg.visible ? shotImg.width : shotTxt.implicitWidth + 24)
                     text: shotImg.visible ? qsTr("Глянь, нет ли на снимке личного: имени, плейлистов. Сам он никуда не уходит.") : qsTr("или вставь свой: Ctrl+V либо перетащи в поле картинку") }
             }
-            Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; color: "#9a9aac"; font.family: lib.fontName; font.pixelSize: 12
+            Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; color: (player.fresh ? "#c4ffffff" : "#9a9aac"); font.family: lib.fontName; font.pixelSize: 12
                 text: reportBox.brief ? qsTr("Соберу файл: твои слова и версия системы. Файл сам никуда не уходит — вставь его в чат.")
                     : qsTr("Соберу файл: система, версии, что играло и журнал ноты. Пароли, куки и почта туда не попадают. Файл сам никуда не уходит — вставь его в чат.") }
             Row {
@@ -1089,19 +1139,21 @@ Item {
             required property string pic
             readonly property real textX: browser.rowPics ? 122 : 74        // откуда начинается название
             width: tracks.rowW + (tinted ? lib.slack : 0)      // тянется только там, где видна подложка
+            // новый вид: исполнитель альбома уже назван в шапке — в строках только другие имена
+            readonly property string who: player.fresh && browser.view === "album" && artist === browser.subWho ? "" : artist
             readonly property bool tinted: playing || focused || rm.containsMouse
             height: trow.words ? 58 : browser.rowPics ? 50 : 44
             radius: 8 * player.roundCard
             readonly property real calm: tracks.rowW - textX - 90      // место под надписи (см. calmW)
             readonly property bool focused: ListView.isCurrentItem && tracks.activeFocus
-            color: playing ? Qt.alpha(lib.accent, 0.18) : focused ? "#1effffff" : rm.containsMouse ? "#12ffffff" : "transparent"
+            color: playing ? (player.fresh ? "#26ffffff" : Qt.alpha(lib.accent, 0.18)) : focused ? "#1effffff" : rm.containsMouse ? "#12ffffff" : "transparent"
             Text { textFormat: Text.PlainText;
                 x: 14; width: 44
                 anchors.verticalCenter: parent.verticalCenter
                 horizontalAlignment: Text.AlignRight
-                PauseMark { visible: trow.playing && player.paused; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; color: lib.accent }
+                PauseMark { visible: trow.playing && player.paused; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; color: (player.fresh ? lib.mark : lib.accent) }
                 text: trow.playing ? (player.paused ? "" : "♪") : (trow.disc ? trow.disc + "." : "") + trow.no
-                color: trow.playing ? lib.accent : "#6a6a80"
+                color: trow.playing ? (player.fresh ? lib.mark : lib.accent) : (player.fresh ? "#a4ffffff" : "#6a6a80")
                 font.pixelSize: 13
             }
             Loader {         // мини-обложка
@@ -1130,7 +1182,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.verticalCenterOffset: trow.words ? -10 : 0
                 text: trow.title
-                color: trow.playing ? Qt.lighter(lib.accent, 1.3) : "#ececf4"
+                color: trow.playing ? (player.fresh ? lib.mark : Qt.lighter(lib.accent, 1.3)) : "#ececf4"
                 font.family: lib.fontName
                 font.pixelSize: 15
                 elide: Text.ElideRight
@@ -1141,7 +1193,7 @@ Item {
                 width: trow.calm * 0.55
                 text: "«" + trow.words + "»"
                 textFormat: Text.PlainText
-                color: Qt.lighter(lib.accent, 1.5)
+                color: (player.fresh ? lib.mark : Qt.lighter(lib.accent, 1.5))
                 font.family: lib.fontName
                 font.pixelSize: 13
                 font.italic: true
@@ -1154,18 +1206,18 @@ Item {
                 readonly property real full: trow.calm * (browser.view === "search" ? 0.43 : 0.28)
                 width: full - (rowHover.hovered ? 62 : 0)
                 height: parent.height
-                readonly property real gap: trow.artist && trow.album ? Math.ceil(whoFm.advanceWidth(" · ")) : 0
-                readonly property real wholeWho: trow.artist ? Math.ceil(whoFm.advanceWidth(trow.artist)) + 1 : 0
+                readonly property real gap: trow.who && trow.album ? Math.ceil(whoFm.advanceWidth(" · ")) : 0
+                readonly property real wholeWho: trow.who ? Math.ceil(whoFm.advanceWidth(trow.who)) + 1 : 0
                 readonly property real wholeAlb: trow.album ? Math.ceil(whoFm.advanceWidth(trow.album)) + 1 : 0
                 // не помещаются оба — имени не меньше половины места; от наведения не зависит, иначе альбом уезжает из-под курсора
                 readonly property real whoW: Math.min(wholeWho, trow.album ? Math.max(full / 2, full - gap - wholeAlb) : width)
                 readonly property real albX: whoW + gap
                 readonly property real albW: Math.max(0, Math.min(wholeAlb, width - albX))
-                WhoText { objectName: "rowWho"; width: whoBox.whoW; text: trow.artist
-                    color: whoM.containsMouse ? "#ffffff" : "#8a8aa0"; font.underline: whoM.containsMouse }
+                WhoText { objectName: "rowWho"; width: whoBox.whoW; text: trow.who
+                    color: whoM.containsMouse ? "#ffffff" : (player.fresh ? "#c4ffffff" : "#8a8aa0"); font.underline: whoM.containsMouse }
                 WhoText { visible: whoBox.gap > 0; x: whoBox.whoW; text: " · " }
                 WhoText { objectName: "rowAlbum"; x: whoBox.albX; width: whoBox.albW; text: trow.album
-                    color: albM.containsMouse ? "#ffffff" : "#8a8aa0"; font.underline: albM.containsMouse }
+                    color: albM.containsMouse ? "#ffffff" : (player.fresh ? "#c4ffffff" : "#8a8aa0"); font.underline: albM.containsMouse }
                 WhoText { x: whoBox.albX + whoBox.albW; width: Math.max(0, whoBox.width - x); visible: trow.tail !== "" && width > 12
                     text: (x > 0 ? " · " : "") + trow.tail }
             }
@@ -1174,7 +1226,7 @@ Item {
                 transform: durShift
                 anchors.verticalCenter: parent.verticalCenter
                 text: trow.dur
-                color: "#8a8aa0"
+                color: (player.fresh ? "#c4ffffff" : "#8a8aa0")
                 font.pixelSize: 13
             }
             MouseArea {
@@ -1225,7 +1277,7 @@ Item {
                         required property var modelData
                         width: 30; height: 30
                         QIcon { anchors.centerIn: parent; kind: qb.modelData[0]
-                            color: qbm.containsMouse ? "#ffffff" : "#a8a8bc"
+                            color: qbm.containsMouse ? "#ffffff" : (player.fresh ? "#c4ffffff" : "#a8a8bc")
                             scale: qbm.pressed ? 0.85 : qbm.containsMouse ? 1.15 : 1
                             Behavior on scale { NumberAnimation { duration: 120 } } }
                         MouseArea { id: qbm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -1247,13 +1299,13 @@ Item {
         visible: tracks.visible && browser.tracksModel.count === 0
         anchors.centerIn: tracks; anchors.horizontalCenterOffset: -lib.inset / 2
         text: browser.view === "album" ? (browser.busy ? qsTr("загружаю…") : "") : browser.yt && browser.busy ? qsTr("ищу в YouTube Music…") : qsTr("ничего не нашлось")
-        color: "#6a6a80"
+        color: (player.fresh ? "#a4ffffff" : "#6a6a80")
         font.pixelSize: 16
     }
 
     // ---------- карточка в поиске ----------
     component WhoText: Text { textFormat: Text.PlainText; anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-        color: "#8a8aa0"; font.family: lib.fontName; font.pixelSize: 13; elide: Text.ElideRight }
+        color: (player.fresh ? "#c4ffffff" : "#8a8aa0"); font.family: lib.fontName; font.pixelSize: 13; elide: Text.ElideRight }
     component Rounded: Item {     // картинка со скруглёнными углами (радиус = половина — круг)
         id: rd
         property url source
@@ -1315,7 +1367,7 @@ Item {
         MouseArea { anchors.fill: parent; hoverEnabled: true }        // под списком ничего не нажимать
         Text { textFormat: Text.PlainText;
             visible: asked.hint; x: 14; width: parent.width - 28; height: 44; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
-            text: qsTr("Здесь будет, что ты искал"); color: "#9a9ab0"; font.family: lib.fontName; font.pixelSize: 13
+            text: qsTr("Здесь будет, что ты искал"); color: (player.fresh ? "#c4ffffff" : "#9a9ab0"); font.family: lib.fontName; font.pixelSize: 13
         }
         ListView {
             id: askedList
@@ -1338,13 +1390,13 @@ Item {
                     width: parent.width; height: parent.height
                     opacity: ask.p; x: -14 * (1 - ask.p)
                     Rectangle { anchors.fill: parent; anchors.margins: 1; radius: 7 * player.roundCard; color: ask.hot ? Qt.alpha(lib.accent, 0.32) : "transparent" }
-                    QIcon { x: 8; anchors.verticalCenter: parent.verticalCenter; kind: "clock"; scale: 0.85; color: "#8a8aa0" }
+                    QIcon { x: 8; anchors.verticalCenter: parent.verticalCenter; kind: "clock"; scale: 0.85; color: (player.fresh ? "#c4ffffff" : "#8a8aa0") }
                     Text { x: 34; width: parent.width - 34 - 30; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight
                         text: ask.q; textFormat: Text.PlainText; color: ask.hot ? "#ffffff" : "#d0d0de"; font.family: lib.fontName; font.pixelSize: 14 }
                     MouseArea { id: am3; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: asked.pick(ask.index) }
                     Item {       // убрать один запрос
                         visible: ask.hot; anchors.right: parent.right; width: 30; height: parent.height
-                        QIcon { anchors.centerIn: parent; kind: "x"; scale: 0.65; color: xm3.containsMouse ? "#ffffff" : "#9a9ab0" }
+                        QIcon { anchors.centerIn: parent; kind: "x"; scale: 0.65; color: xm3.containsMouse ? "#ffffff" : (player.fresh ? "#c4ffffff" : "#9a9ab0") }
                         MouseArea { id: xm3; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.dropAsked(ask.index) }
                     }
                 }
@@ -1355,7 +1407,7 @@ Item {
             visible: !asked.hint
             x: 14; y: asked.full - 32; height: 24; verticalAlignment: Text.AlignVCenter
             opacity: Math.max(0, asked.open * 2 - 1)
-            text: qsTr("Очистить историю"); color: clm.containsMouse ? "#ffffff" : "#8a8aa0"; font.family: lib.fontName; font.pixelSize: 12
+            text: qsTr("Очистить историю"); color: clm.containsMouse ? "#ffffff" : (player.fresh ? "#c4ffffff" : "#8a8aa0"); font.family: lib.fontName; font.pixelSize: 12
             MouseArea { id: clm; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.clearAsked() }
         }
     }
@@ -1448,7 +1500,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         Text { textFormat: Text.PlainText; width: parent.width; text: song.modelData.title; color: "#ffffff"; elide: Text.ElideRight
                             font.family: lib.fontName; font.pixelSize: 15; font.weight: Font.DemiBold }
-                        Text { textFormat: Text.PlainText; width: parent.width; text: song.modelData.sub; color: "#b4b4c6"; elide: Text.ElideRight
+                        Text { textFormat: Text.PlainText; width: parent.width; text: song.modelData.sub; color: (player.fresh ? "#c4ffffff" : "#b4b4c6"); elide: Text.ElideRight
                             font.family: lib.fontName; font.pixelSize: 13 }
                     }
                     MouseArea { id: sm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor

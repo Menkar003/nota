@@ -5,6 +5,8 @@ import QtQuick.Controls.Basic
 ListView {
     id: home
     property color accent: "#2c8c98"
+    // надписи цвета обложки: в новом виде фон яркий, и сам цвет на нём терялся бы (красное на красном)
+    readonly property color mark: player.fresh ? Qt.hsla(Math.max(0, accent.hslHue), accent.hslSaturation < 0.08 ? 0 : 0.95, 0.80, 1) : Qt.lighter(accent, 1.5)
     property string fontName: "Noto Sans"
     signal keyPressed(var e)
     property var menu
@@ -117,7 +119,7 @@ ListView {
             visible: home.artistPage ? browser.busy : browser.homeState !== "ok"
             anchors.centerIn: parent
             spacing: 12
-            Text { textFormat: Text.PlainText; anchors.horizontalCenter: parent.horizontalCenter; color: "#8a8aa0"; font.family: home.fontName; font.pixelSize: 15
+            Text { textFormat: Text.PlainText; anchors.horizontalCenter: parent.horizontalCenter; color: (player.fresh ? "#c4ffffff" : "#8a8aa0"); font.family: home.fontName; font.pixelSize: 15
                 text: home.artistPage ? qsTr("загружаю…") : browser.homeState === "error" ? qsTr("Главная не загрузилась — проверь сеть") : qsTr("Загружаю главную…") }
             Rectangle {
                 visible: !home.artistPage && browser.homeState === "error"
@@ -242,7 +244,7 @@ ListView {
             visible: !!shelf.full && !shelf.all && shelf.number > shelf.cap
             anchors.right: parent.right; anchors.rightMargin: home.pad; y: 12
             text: qsTr("Показать все (") + shelf.number + ")"
-            color: alm.containsMouse ? "#ffffff" : Qt.lighter(home.accent, 1.5); font.family: home.fontName; font.pixelSize: 14; font.bold: true
+            color: alm.containsMouse ? "#ffffff" : (player.fresh ? home.mark : Qt.lighter(home.accent, 1.5)); font.family: home.fontName; font.pixelSize: 14; font.bold: true
             MouseArea { id: alm; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { home.shownAll[browser.pageId + shelf.title] = true; shelf.all = true } }
         }
         Text { textFormat: Text.PlainText;               // своя музыка в «Библиотеке»: сотни альбомов стрелками не пролистать
@@ -250,7 +252,7 @@ ListView {
             visible: shelf.firstKind === "own"
             anchors.right: parent.right; anchors.rightMargin: home.pad + 96; y: 12
             text: qsTr("Показать все (") + shelf.number + ")"
-            color: owm.containsMouse ? "#ffffff" : Qt.lighter(home.accent, 1.5); font.family: home.fontName; font.pixelSize: 14; font.bold: true
+            color: owm.containsMouse ? "#ffffff" : (player.fresh ? home.mark : Qt.lighter(home.accent, 1.5)); font.family: home.fontName; font.pixelSize: 14; font.bold: true
             MouseArea { id: owm; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.selectArtist(0) }
         }
         Text { textFormat: Text.PlainText;               // альбомы и синглы исполнителя — все на одной странице
@@ -258,7 +260,7 @@ ListView {
             visible: home.artistPage && shelf.number > 0 && !!shelf.items[0].more
             anchors.right: parent.right; anchors.rightMargin: home.pad + (arrows.visible ? 96 : 0); y: 12
             text: qsTr("Все") + "  ›"
-            color: dcm.containsMouse ? "#ffffff" : Qt.lighter(home.accent, 1.5); font.family: home.fontName; font.pixelSize: 14; font.bold: true
+            color: dcm.containsMouse ? "#ffffff" : (player.fresh ? home.mark : Qt.lighter(home.accent, 1.5)); font.family: home.fontName; font.pixelSize: 14; font.bold: true
             MouseArea { id: dcm; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: browser.openDiscs(shelf.index) }
         }
         GridView {
@@ -368,20 +370,20 @@ ListView {
                     onShuffle: browser.shuffleHome(shelf.index, cell.index)
                 }
                 Text { textFormat: Text.PlainText; visible: shelf.list; width: 40; height: parent.height; horizontalAlignment: Text.AlignRight; verticalAlignment: Text.AlignVCenter
-                    text: cell.cur ? (player.paused ? "" : "♪") : cell.index + 1; color: cell.cur ? home.accent : "#6a6a80"; font.pixelSize: 13
+                    text: cell.cur ? (player.paused ? "" : "♪") : cell.index + 1; color: cell.cur ? (player.fresh ? home.mark : home.accent) : (player.fresh ? "#a4ffffff" : "#6a6a80"); font.pixelSize: 13
                     PauseMark { visible: shelf.list && cell.cur && player.paused; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; color: home.accent } }
                 Text { id: albT; visible: shelf.list && !cell.noAlbum; 
                     transform: Translate { x: (home.width - shelf.calmW) * 0.57 }
                     x: 118 + (parent.width - 208) * 0.57; width: (parent.width - 208) * 0.43 - (cellHover.hovered ? 62 : 0); height: parent.height; verticalAlignment: Text.AlignVCenter
                     elide: Text.ElideRight; textFormat: Text.PlainText; text: shelf.list ? (cell.modelData.song.album || "") : ""
-                    color: am.containsMouse ? "#ffffff" : "#8a8aa0"; font.underline: am.containsMouse; font.family: home.fontName; font.pixelSize: 13
+                    color: am.containsMouse ? "#ffffff" : (player.fresh ? "#c4ffffff" : "#8a8aa0"); font.underline: am.containsMouse; font.family: home.fontName; font.pixelSize: 13
                     MouseArea { id: am; width: Math.min(parent.width, parent.implicitWidth); height: parent.height; enabled: shelf.list; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                         onClicked: browser.act("home:" + shelf.index, cell.index, "album") } }
                 Text { textFormat: Text.PlainText; visible: shelf.list; 
                     transform: Translate { x: home.width - shelf.calmW }
                     anchors.right: parent.right; anchors.rightMargin: 22; height: parent.height; verticalAlignment: Text.AlignVCenter
                     text: shelf.list && cell.modelData.song.duration ? Math.floor(cell.modelData.song.duration / 60) + ":" + ("0" + Math.floor(cell.modelData.song.duration % 60)).slice(-2) : ""
-                    color: "#8a8aa0"; font.pixelSize: 13 }
+                    color: (player.fresh ? "#c4ffffff" : "#8a8aa0"); font.pixelSize: 13 }
                 HoverHandler { id: cellHover }
                 Row {     // при наведении: играть следующей / в конец очереди
                     visible: shelf.list && cellHover.hovered
@@ -389,7 +391,7 @@ ListView {
                     anchors.right: parent.right; anchors.rightMargin: 68; anchors.verticalCenter: parent.verticalCenter; spacing: 6
                     Repeater { model: shelf.list ? ["next", "end"] : []
                         Item { id: qb; required property string modelData; width: 30; height: 30
-                            QIcon { anchors.centerIn: parent; kind: qb.modelData; color: qbm.containsMouse ? "#ffffff" : "#a8a8bc" }
+                            QIcon { anchors.centerIn: parent; kind: qb.modelData; color: qbm.containsMouse ? "#ffffff" : (player.fresh ? "#c4ffffff" : "#a8a8bc") }
                             MouseArea { id: qbm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                 onClicked: browser.act("home:" + shelf.index, cell.index, qb.modelData) } } }
                 }
@@ -399,11 +401,11 @@ ListView {
                     width: shelf.list ? (parent.width - 118 - 90) * (cell.noAlbum ? 1 : 0.55) : shelf.songs ? parent.width - 66 - 24 : row.card - 4
                     spacing: 1
                     Text { width: parent.width; elide: Text.ElideRight; text: cell.modelData.title; textFormat: Text.PlainText; horizontalAlignment: cell.modelData.round ? Text.AlignHCenter : Text.AlignLeft
-                        color: cell.cur ? Qt.lighter(home.accent, 1.5) : "#ececf4"; font.family: home.fontName; font.pixelSize: 14; font.weight: Font.DemiBold }
+                        color: cell.cur ? (player.fresh ? home.mark : Qt.lighter(home.accent, 1.5)) : "#ececf4"; font.family: home.fontName; font.pixelSize: 14; font.weight: Font.DemiBold }
                     Text { visible: !shelf.list || !!cell.modelData.plays; width: parent.width; horizontalAlignment: cell.modelData.round ? Text.AlignHCenter : Text.AlignLeft; elide: Text.ElideRight; textFormat: Text.PlainText
                         // на плитке не видно, песня это или альбом: у альбомов слово уже есть, у песни пишем сами
                         text: (!shelf.songs && cell.modelData.kind === "song" ? qsTr("Трек") + (cell.modelData.sub ? " · " : "") : "") + cell.modelData.sub
-                        color: sm.containsMouse ? "#ffffff" : "#9a9aac"; font.underline: sm.containsMouse; font.family: home.fontName; font.pixelSize: 12
+                        color: sm.containsMouse ? "#ffffff" : (player.fresh ? "#c4ffffff" : "#9a9aac"); font.underline: sm.containsMouse; font.family: home.fontName; font.pixelSize: 12
                         MouseArea { id: sm; width: Math.min(parent.width, parent.implicitWidth); height: parent.height      // у песни и альбома имя — ссылка
                             enabled: cell.modelData.kind === "song" || (cell.modelData.kind === "album" && !!cell.modelData.who_id); hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: browser.act("home:" + shelf.index, cell.index, "artist") } }

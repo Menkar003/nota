@@ -10,6 +10,7 @@ layout(std140, binding = 0) uniform buf {
     float squeeze;   // во сколько раз сжата шкала под обложкой (1 — ровно: обложка крутится и всё видно)
     float kind;      // 0 лепестки, 1 пучок, 2 три линии
     vec2 res;
+    float bold;      // 1 — новый вид: линии толще и без свечения
     vec2 cover;      // середина обложки по x и половина её ширины, в точках
     vec4 tint;
     vec4 rnd;        // частота горбов, разброс цвета, сдвиг, направление ±1
@@ -35,8 +36,9 @@ float freq(float px) {
 vec3 hue(vec3 c, float a) { const vec3 k = vec3(0.57735); return clamp(c * cos(a) + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - cos(a)), 0.0, 1.0); }
 // линия с мягким ореолом; d — наклон, чтобы толщина была ровной
 float line(float y, float f, float d, float th) {
+    th *= 1.0 + 1.1 * bold;
     float r = abs(y - f) / sqrt(1.0 + d * d);
-    return max(1.0 - smoothstep(th - 0.6, th + 0.7, r), 0.30 * exp(-r / (th * 4.0) - abs(y - f) / (th * 9.0)));      // второе слагаемое — чтобы у острых верхушек не было разводов
+    return max(1.0 - smoothstep(th - 0.6, th + 0.7, r), 0.30 * (1.0 - bold) * exp(-r / (th * 4.0) - abs(y - f) / (th * 9.0)));      // второе слагаемое — чтобы у острых верхушек не было разводов
 }
 float ends(float px) { float x = px / res.x; return smoothstep(0.0, 0.07, x) * smoothstep(0.0, 0.07, 1.0 - x); }
 float hills(float px, int i) {      // −1..1: линия i в точке px
